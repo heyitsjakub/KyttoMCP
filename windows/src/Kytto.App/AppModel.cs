@@ -79,7 +79,7 @@ internal sealed partial class AppModel : IDisposable
     private readonly Dictionary<ClientId, Dictionary<string, string>> _restartObserved = [];
     private readonly HashSet<ClientId> _dismissedRestarts = [];
     private readonly LaunchReviews _launchReviews;
-    private DiscoveryResult _current;
+    private DiscoveryResult _current = new([], [], []);
     private ConfigWatcher? _watcher;
 
     internal static AppModel ForCurrentProcess()
@@ -100,10 +100,11 @@ internal sealed partial class AppModel : IDisposable
             return new AppModel(
                 new KyttoPaths(testData),
                 testHome,
-                secretStore: new InMemorySecretStore());
+                secretStore: new InMemorySecretStore(),
+                deferDiscovery: true);
         }
 #endif
-        return new AppModel();
+        return new AppModel(deferDiscovery: true);
     }
 
     internal AppModel(
@@ -120,7 +121,8 @@ internal sealed partial class AppModel : IDisposable
         UpdatePackageManager? updatePackageManager = null,
         IAuthorizationPageLauncher? authorizationPageLauncher = null,
         SettingsStore? settingsStore = null,
-        ILoginItem? loginItem = null)
+        ILoginItem? loginItem = null,
+        bool deferDiscovery = false)
     {
         _paths = paths ?? new KyttoPaths();
         _home = home ?? KyttoPaths.Home;
@@ -147,15 +149,7 @@ internal sealed partial class AppModel : IDisposable
         _authorizationPageLauncher = authorizationPageLauncher ?? new WindowsAuthorizationPageLauncher();
         Backups = new BackupStore(_paths, Settings.BackupRetention);
         _launchReviews = new LaunchReviews(_paths);
-        _current = Discover();
-        var startupRoutes = _gatewayRoutes.All();
-        foreach (var client in ClientIds.All)
-        {
-            var snapshot = RestartSnapshot(client, startupRoutes);
-            _restartBaselines[client] = snapshot;
-            _restartObserved[client] = new Dictionary<string, string>(snapshot, StringComparer.Ordinal);
-        }
-        RefreshGatewayFindings();
+        if (!deferDiscovery) ApplyDiscovery(ReadDiscovery(Settings));
     }
 
     internal BackupStore Backups { get; }
@@ -444,7 +438,16 @@ internal sealed partial class AppModel : IDisposable
     internal GatewayActivitySummary Activity(int limit = 500)
     {
         var summary = _gatewayActivity.Summary(limit);
-        RefreshGatewayFindings(summary.Events);
+        try
+        {
+            var routes = _gatewayRoutes.All();
+            var diagnoses = GatewayMigration().Diagnose(new DiscoveryReadCache(), routes);
+            _gatewayFindings = GatewayFindings(diagnoses, routes, summary.Events) ?? _gatewayFindings;
+        }
+        catch (Exception error) when (error is GatewayRouteException or IOException or UnauthorizedAccessException)
+        {
+            Log.Failure("gateway findings", error);
+        }
         return summary;
     }
 
@@ -722,29 +725,30 @@ internal sealed partial class AppModel : IDisposable
     /// Credential Manager. Best effort: a finding that cannot be worked out is not a
     /// reason for a reload to fail.
     /// </remarks>
-    private void RefreshGatewayFindings(IReadOnlyList<GatewayEvent>? events = null)
+    private IReadOnlyDictionary<string, IReadOnlyList<DoctorFinding>>? GatewayFindings(
+        IReadOnlyList<GatewayRouteDiagnosis> diagnoses,
+        IReadOnlyList<GatewayRoute> known,
+        IReadOnlyList<GatewayEvent>? events = null)
     {
         try
         {
-            var known = _gatewayRoutes.All();
-            var diagnoses = GatewayMigration().Diagnose();
             // Without a route or a Gateway definition there is nothing to explain, and
             // no reason to read the journal.
             if (known.Count == 0 && diagnoses.Count == 0)
             {
-                _gatewayFindings = new Dictionary<string, IReadOnlyList<DoctorFinding>>();
-                return;
+                return new Dictionary<string, IReadOnlyList<DoctorFinding>>();
             }
             // The journal outlives a route. Once a server is back in Direct mode, what
             // its Gateway sessions did is history, not something to act on.
             var live = (events ?? _gatewayActivity.Summary().Events)
                 .Where(item => known.Any(route => route.ServerID == item.ServerID && route.ClientID.Raw() == item.ClientID))
                 .ToArray();
-            _gatewayFindings = GatewayDoctor.Findings(diagnoses, live, known);
+            return GatewayDoctor.Findings(diagnoses, live, known);
         }
         catch (Exception error) when (error is GatewayRouteException or IOException or UnauthorizedAccessException)
         {
             Log.Failure("gateway findings", error);
+            return null;
         }
     }
 
@@ -802,22 +806,7 @@ internal sealed partial class AppModel : IDisposable
             // Anything a background pass read before this point may be older than what
             // this call is about to read (see AppModel.Reload.cs).
             Interlocked.Increment(ref _reloadGeneration);
-            // Watch targets can appear after launch (a client creates its config
-            // directory), disappear, or move through Settings. Rebuild them whenever
-            // discovery is explicitly refreshed instead of pinning the launch-time
-            // directory set for the lifetime of the app.
-            // A change the old watcher was still waiting to report is handed to the new
-            // one, rather than dropped with its timer.
-            var pending = false;
-            if (_watchConfigs)
-            {
-                pending = _watcher?.HasPendingChange ?? false;
-                _watcher?.Dispose();
-                _watcher = null;
-            }
-            _current = Discover(pending);
-            RefreshRestartState();
-            RefreshGatewayFindings();
+            ApplyDiscovery(ReadDiscovery(Settings));
             return _current;
         }
     }
@@ -1359,14 +1348,14 @@ internal sealed partial class AppModel : IDisposable
         ledger: _ledger,
         pathOverrides: Settings.ClientPathOverrides);
 
-    private GatewayMigrationService GatewayMigration() => new(
+    private GatewayMigrationService GatewayMigration(KyttoSettings? settings = null) => new(
         home: _home,
         helperPath: _gatewayHelperPath,
         writer: new ConfigWriter(Backups),
         ledger: _ledger,
         routes: _gatewayRoutes,
         secrets: _gatewaySecretStore,
-        pathOverrides: Settings.ClientPathOverrides);
+        pathOverrides: (settings ?? Settings).ClientPathOverrides);
 
     private AuthoringResult Record(AuthoringResult result)
     {
@@ -1446,10 +1435,10 @@ internal sealed partial class AppModel : IDisposable
     /// Formatting, comments and write count are intentionally absent: a write
     /// followed by its inverse must settle back to zero (§7.1).
     /// </summary>
-    private void RefreshRestartState()
+    private void RefreshRestartState() => RefreshRestartState(_gatewayRoutes.All());
+
+    private void RefreshRestartState(IReadOnlyList<GatewayRoute> routes)
     {
-        // The route store is a file; read once for every client, not once per client.
-        var routes = _gatewayRoutes.All();
         foreach (var client in ClientIds.All)
         {
             var current = RestartSnapshot(client, routes);
@@ -1587,53 +1576,14 @@ internal sealed partial class AppModel : IDisposable
         left.Count == right.Count && left.All(pair =>
             right.TryGetValue(pair.Key, out var value) && value == pair.Value);
 
-    private Discovery BuildDiscovery(Action<string, string?> recordDigest) => new(
-        home: _home,
-        locator: _locator,
-        recordDigest: recordDigest,
-        parked: _parkStore.All()
-            .Select(entry => new ParkedEntry(entry.ClientID, entry.ServerName, entry.SourceText))
-            .ToArray(),
-        metadata: _metadata.All(),
-        pathOverrides: Settings.ClientPathOverrides,
-        customSources: Settings.CustomConfigSources,
-        projectFolders: Settings.ProjectFolders);
-
-    private DiscoveryResult Discover(bool pendingChange = false)
-    {
-        // Collected first and recorded after the pass: a launch review compares what
-        // this pass read with what Kytto had recorded before it (§22).
-        var digests = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        var discovery = BuildDiscovery((path, digest) => digests[path] = digest);
-        var result = discovery.Run();
-        _launchReviews.Observe(result, _ledger.DigestFor, digests);
-        foreach (var (path, digest) in digests) _ledger.Record(path, digest);
-
-        // Started after the first read, so the ledger is primed before anything can
-        // report a change against it.
-        if (_watchConfigs && _watcher is null) ArmWatcher(discovery, pendingChange);
-
-        return result;
-    }
-
-    /// <summary>
-    /// Replaces the watcher with one over the targets this pass found. A change the old
-    /// one was still waiting to report is handed over rather than dropped with its timer.
-    /// </summary>
-    private void ArmWatcher(Discovery discovery, bool pendingChange)
-    {
-        if (!_watchConfigs) return;
-        _watcher?.Dispose();
-        _watcher = new ConfigWatcher(
-            discovery.WatchTargets(),
-            () => ConfigsChanged?.Invoke(),
-            startPending: pendingChange);
-    }
-
     public void Dispose()
     {
+        lock (_reloadGate)
+        {
+            _disposed = true;
+            _watcher?.Dispose();
+        }
         DisposePortableSetup();
-        _watcher?.Dispose();
         _updates.Dispose();
         _updatePackages.Dispose();
         _provenanceChecker.Dispose();

@@ -336,7 +336,9 @@ keep true:
   its switch in the client that owns it.
 
 "Check visible" sends one `health.check` per server id the filters leave, one
-after another; "Check all servers" in MCP Doctor is `health.checkAll`. The
+after another. It continues after a rejected request and lists incomplete and
+failed checks by server name. "Check all servers" in MCP Doctor is
+`health.checkAll`. The
 sidebar's *MCP Library* and *Skills* entries are gated on the `library` and
 `skills` capabilities and open the same sheets the toolbar buttons used to.
 
@@ -353,7 +355,9 @@ A file that produced an `error` is one Kytto will not write to.
 
 ### `state.get` → `StateDTO`
 
-No payload. Everything the matrix needs in one reply.
+No payload. Everything the matrix needs in one reply. The first request waits
+for background discovery, which the tray and other initial discovery readers
+also use.
 
 ```json
 { "clients": [...], "servers": [...], "diagnostics": [...],

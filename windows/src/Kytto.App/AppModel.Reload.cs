@@ -1,7 +1,10 @@
-using System.Collections.Concurrent;
 using System.Text.Json;
 using Kytto.App.Ipc;
 using Kytto.Core;
+using Kytto.Core.Clients;
+using Kytto.Core.Doctor;
+using Kytto.Core.Gateway;
+using Kytto.Core.Settings;
 
 namespace Kytto.App;
 
@@ -29,7 +32,27 @@ internal sealed partial class AppModel
     private const int BackgroundAttempts = 3;
 
     private readonly Lock _reloadGate = new();
+    private readonly SemaphoreSlim _backgroundReloads = new(1);
     private int _reloadGeneration;
+    private bool _disposed;
+    private bool _hasDiscoveryResult;
+    private Task? _initialDiscovery;
+
+    internal bool HasDiscoveryResult => _hasDiscoveryResult;
+
+    // The window, tray and IPC callers all await the same first snapshot.
+    internal Task EnsureDiscoveredAsync()
+    {
+        lock (_reloadGate)
+        {
+            if (_hasDiscoveryResult || _disposed) return Task.CompletedTask;
+            if (_initialDiscovery is null || _initialDiscovery.IsCompleted)
+            {
+                _initialDiscovery = ReloadInBackgroundAsync();
+            }
+            return _initialDiscovery;
+        }
+    }
 
     /// <summary>
     /// Re-reads every config off the UI thread and applies the result.
@@ -41,35 +64,99 @@ internal sealed partial class AppModel
     /// </returns>
     internal async Task<bool> ReloadInBackgroundAsync()
     {
-        var before = StateFingerprint();
-        for (var attempt = 0; attempt < BackgroundAttempts; attempt++)
+        await _backgroundReloads.WaitAsync().ConfigureAwait(true);
+        try
         {
-            var generation = Volatile.Read(ref _reloadGeneration);
-            var digests = new ConcurrentDictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-            // Built here, on the caller's context: it snapshots the stores and settings.
-            var discovery = BuildDiscovery((path, digest) => digests[path] = digest);
-            var result = await Task.Run(discovery.Run).ConfigureAwait(true);
+            if (_disposed) return false;
+            var before = _hasDiscoveryResult ? StateFingerprint() : null;
+            for (var attempt = 0; attempt < BackgroundAttempts; attempt++)
+            {
+                var generation = Volatile.Read(ref _reloadGeneration);
+                var settings = Settings;
+                var pass = await Task.Run(() => ReadDiscovery(settings)).ConfigureAwait(true);
 
+                lock (_reloadGate)
+                {
+                    if (_disposed) return false;
+                    // A synchronous reload completed during the read. Its configs and
+                    // digests are newer than this pass may have seen.
+                    if (generation != _reloadGeneration) continue;
+                    ApplyDiscovery(pass);
+                    return before is null || StateFingerprint() != before;
+                }
+            }
+
+            // Writes kept landing. The synchronous pass cannot be overtaken.
             lock (_reloadGate)
             {
-                // A write reloaded while the pass was reading: its view may be older than
-                // the file now is. Run again rather than apply it.
-                if (generation != Volatile.Read(ref _reloadGeneration)) continue;
-
-                _launchReviews.Observe(result, _ledger.DigestFor, digests);
-                foreach (var (path, digest) in digests) _ledger.Record(path, digest);
-                ArmWatcher(discovery, pendingChange: _watcher?.HasPendingChange ?? false);
-                _current = result;
-                RefreshRestartState();
-                RefreshGatewayFindings();
+                if (_disposed) return false;
+                Reload();
+                return before is null || StateFingerprint() != before;
             }
-            return StateFingerprint() != before;
+        }
+        finally
+        {
+            _backgroundReloads.Release();
+        }
+    }
+
+    private DiscoveryPass ReadDiscovery(KyttoSettings settings)
+    {
+        // Collect the digests first so launch reviews can compare against the previous pass (§22).
+        var digests = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var discovery = new Discovery(
+            home: _home,
+            locator: _locator,
+            recordDigest: (path, digest) => digests[path] = digest,
+            parked: _parkStore.All()
+                .Select(entry => new ParkedEntry(entry.ClientID, entry.ServerName, entry.SourceText))
+                .ToArray(),
+            metadata: _metadata.All(),
+            pathOverrides: settings.ClientPathOverrides,
+            customSources: settings.CustomConfigSources,
+            projectFolders: settings.ProjectFolders);
+        var routes = _gatewayRoutes.All();
+        var (result, diagnoses, watchTargets) = discovery.RunWithGateway(GatewayMigration(settings), routes, _watchConfigs);
+        return new DiscoveryPass(result, digests, watchTargets, routes, GatewayFindings(diagnoses, routes));
+    }
+
+    private void ApplyDiscovery(DiscoveryPass pass)
+    {
+        _launchReviews.Observe(pass.Result, _ledger.DigestFor, pass.Digests);
+        foreach (var (path, digest) in pass.Digests) _ledger.Record(path, digest);
+        _current = pass.Result;
+        _gatewayFindings = pass.Findings ?? _gatewayFindings;
+        if (!_hasDiscoveryResult)
+        {
+            foreach (var client in ClientIds.All)
+            {
+                var snapshot = RestartSnapshot(client, pass.Routes);
+                _restartBaselines[client] = snapshot;
+                _restartObserved[client] = snapshot;
+            }
+            _hasDiscoveryResult = true;
+        }
+        else
+        {
+            RefreshRestartState(pass.Routes);
         }
 
-        // Writes kept landing; take the pass on this thread, which cannot be overtaken.
-        Reload();
-        return StateFingerprint() != before;
+        if (_watchConfigs)
+        {
+            // Keep the old watches armed during the read, and carry over any queued event.
+            var old = _watcher;
+            _watcher = new ConfigWatcher(pass.WatchTargets, () => ConfigsChanged?.Invoke(),
+                startPending: old?.HasPendingChange ?? false);
+            old?.Dispose();
+        }
     }
+
+    private sealed record DiscoveryPass(
+        DiscoveryResult Result,
+        IReadOnlyDictionary<string, string?> Digests,
+        IReadOnlyList<ConfigWatchTarget> WatchTargets,
+        IReadOnlyList<GatewayRoute> Routes,
+        IReadOnlyDictionary<string, IReadOnlyList<DoctorFinding>>? Findings);
 
     /// <summary>Everything the page would be told, in the form it would be told it.</summary>
     private string StateFingerprint() => JsonSerializer.Serialize(this.ToStateDto(), Envelope.Json);

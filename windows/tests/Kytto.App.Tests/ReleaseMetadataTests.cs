@@ -6,7 +6,7 @@ namespace Kytto.App.Tests;
 
 public sealed class ReleaseMetadataTests
 {
-    private const string CurrentRelease = "1.0.9.6";
+    private const string CurrentRelease = "1.0.9.7";
 
     [Fact]
     public void AppAssemblyAndProjectCarryTheCurrentReleaseVersion()

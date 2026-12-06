@@ -67,6 +67,12 @@ final class DiscoveryReadCache: @unchecked Sendable {
         file(at: url)?.data
     }
 
+    var requestedFiles: [URL] {
+        lock.lock()
+        defer { lock.unlock() }
+        return files.keys.sorted().map { URL(filePath: $0) }
+    }
+
     /// `text` is what `file(at:)` returned for `url`. A different text is
     /// parsed on its own rather than being answered with another file's tree.
     func jsonDocument(at url: URL, text: String) throws -> JSONDocument {

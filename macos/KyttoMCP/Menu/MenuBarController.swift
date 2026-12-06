@@ -29,7 +29,12 @@ final class MenuBarController {
     func apply(settings: KyttoSettings) {
         if settings.menuBarEnabled {
             install()
-            refresh()
+            if model.hasDiscoveryResult {
+                refresh()
+            } else {
+                // Applying the first snapshot refreshes the menu via onStateChanged.
+                Task { await model.ensureDiscovered() }
+            }
         } else {
             remove()
         }

@@ -18,6 +18,40 @@ public sealed class BackgroundReloadTests : IDisposable
 
     private string CursorConfig => Path.Combine(_home, ".cursor", "mcp.json");
 
+    [Fact]
+    public async Task InitialReadersShareOneBackgroundPassAndItsRestartBaseline()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(CursorConfig)!);
+        File.WriteAllText(CursorConfig, """{"mcpServers":{"memory":{"command":"npx"}}}""");
+        var locator = new BlockingLocator();
+        using var model = new AppModel(new KyttoPaths(Path.Combine(_home, "KyttoData")), _home,
+            locator, new InMemorySecretStore(), watchConfigs: false, deferDiscovery: true);
+        var router = new Ipc.CommandRouter();
+        Ipc.CommandRegistry.RegisterAll(router, model);
+        Assert.False(model.HasDiscoveryResult);
+
+        var tray = model.EnsureDiscoveredAsync();
+        var matrix = router.InvokeForTests("state.get");
+        var profiles = router.InvokeForTests("profiles.list");
+        try
+        {
+            await locator.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Same(tray, model.EnsureDiscoveredAsync());
+            Assert.False(matrix.IsCompleted);
+            Assert.False(profiles.IsCompleted);
+        }
+        finally
+        {
+            locator.Resume.SetResult();
+        }
+
+        await tray.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Contains("\"id\":\"memory\"", await matrix);
+        Assert.Contains("\"ok\":true", await profiles);
+        Assert.Empty(model.PendingRestarts);
+        Assert.Equal(1, locator.Visits);
+    }
+
     private AppModel NewModel(string cursorJson)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(CursorConfig)!);
@@ -79,6 +113,27 @@ public sealed class BackgroundReloadTests : IDisposable
     private sealed class NoInstalledApps : IAppLocator
     {
         public bool ApplicationExists(string installKey, string home) => false;
+        public bool PackageExists(string familyName) => false;
+        public bool ExecutableExists(string name, string home) => false;
+    }
+
+    private sealed class BlockingLocator : IAppLocator
+    {
+        internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal int Visits { get; private set; }
+
+        public bool ApplicationExists(string installKey, string home)
+        {
+            if (installKey == ClientRegistry.Descriptor(ClientId.ClaudeDesktop).InstallKeys[0])
+            {
+                Visits++;
+                Entered.TrySetResult();
+                Resume.Task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+            }
+            return false;
+        }
+
         public bool PackageExists(string familyName) => false;
         public bool ExecutableExists(string name, string home) => false;
     }

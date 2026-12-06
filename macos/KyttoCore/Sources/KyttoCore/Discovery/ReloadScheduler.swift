@@ -37,6 +37,11 @@ public final class ReloadScheduler {
     /// Whether a pass is running now.
     public var isRunning: Bool { running != nil }
 
+    /// First-time readers can share a pass that is already reading.
+    public func joinOrStart() async {
+        _ = await (running ?? start()).value
+    }
+
     /// Waits for a pass that started no earlier than this call.
     @discardableResult
     public func request() async -> Outcome {

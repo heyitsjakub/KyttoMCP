@@ -263,6 +263,10 @@ public struct GatewayMigrationService: Sendable {
     /// without starting anything are the two here: the helper the config names
     /// is gone (the app was moved or deleted), or the route record is.
     public func diagnose() -> [GatewayRouteDiagnosis] {
+        diagnose(using: DiscoveryReadCache())
+    }
+
+    func diagnose(using files: DiscoveryReadCache) -> [GatewayRouteDiagnosis] {
         guard let known = try? routes.all() else { return [] }
         let byID = Dictionary(known.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let currentHelperUsable = FileManager.default.isExecutableFile(atPath: helperURL.path)
@@ -272,8 +276,8 @@ public struct GatewayMigrationService: Sendable {
         for descriptor in descriptors {
             guard let source = descriptor.editableServerMap, descriptor.serverSchema.shape == .mcpServers else { continue }
             let url = resolver.resolveServerMap(source.file, for: descriptor.id)
-            guard let text = try? String(contentsOf: url, encoding: .utf8),
-                  let entries = try? gatewayEntries(in: text, clientID: descriptor.id)
+            guard let text = files.file(at: url)?.text,
+                  let entries = try? gatewayEntries(in: text, source: source, url: url, files: files)
             else { continue }
 
             for entry in entries {
@@ -453,15 +457,13 @@ public struct GatewayMigrationService: Sendable {
     /// path it names.
     private func gatewayEntries(
         in text: String,
-        clientID: ClientID
+        source: Source,
+        url: URL,
+        files: DiscoveryReadCache
     ) throws -> [(serverName: String, routeID: String, command: String)] {
-        guard let descriptor = descriptors.first(where: { $0.id == clientID }),
-              let source = descriptor.editableServerMap
-        else { throw AuthoringError.noSourceForClient(clientID) }
-
         switch source.format {
         case .json:
-            let document = try JSONDocument.parse(text)
+            let document = try files.jsonDocument(at: url, text: text)
             return document.value(at: [source.serversKey])?.members?.compactMap { member in
                 guard let command = member.value["command"]?.stringValue,
                       let id = routeID(command: command, arguments: member.value["args"]?.elements?.compactMap(\.stringValue))
@@ -469,7 +471,7 @@ public struct GatewayMigrationService: Sendable {
                 return (member.key, id, command)
             } ?? []
         case .toml:
-            let document = try TOMLDocument.parse(text)
+            let document = try files.tomlDocument(at: url, text: text)
             return document.serverNames(under: source.serversKey).compactMap { name in
                 let table = document.table(at: [source.serversKey, name])
                 guard let command = table?.value("command")?.stringValue,

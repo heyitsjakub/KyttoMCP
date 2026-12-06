@@ -185,15 +185,18 @@ internal static partial class CommandRegistry
                 result.Warnings);
         });
 
-        router.Register("clients.list", () => model.ClientDtos(model.Current()));
+        async Task<T> AfterDiscovery<T>(Func<T> read)
+        {
+            await model.EnsureDiscoveredAsync();
+            return read();
+        }
 
-        router.Register("servers.list", () =>
-            model.Current().Servers.Select(DtoMapping.ToDto).ToArray());
-
-        router.Register("diagnostics.list", () =>
-            model.Current().Diagnostics.Select(DtoMapping.ToDto).ToArray());
-
-        router.Register("state.get", model.ToStateDto);
+        router.Register("clients.list", () => AfterDiscovery(() => model.ClientDtos(model.Current())));
+        router.Register("servers.list", () => AfterDiscovery(() =>
+            model.Current().Servers.Select(DtoMapping.ToDto).ToArray()));
+        router.Register("diagnostics.list", () => AfterDiscovery(() =>
+            model.Current().Diagnostics.Select(DtoMapping.ToDto).ToArray()));
+        router.Register("state.get", () => AfterDiscovery(model.ToStateDto));
 
         // Re-read off the UI thread; the reply waits for a pass that started after the
         // request, so the state it carries is not older than the click.
@@ -301,7 +304,8 @@ internal static partial class CommandRegistry
 
         // MARK: - Profiles / MCP stacks (§7.9)
 
-        router.Register("profiles.list", () => Profiles(model.Profiles(), model.Current().Servers));
+        router.Register("profiles.list", () => AfterDiscovery(() =>
+            Profiles(model.Profiles(), model.Current().Servers)));
 
         router.Register<SaveProfilePayload, IReadOnlyList<ProfileDto>>("profiles.create", payload =>
             Profiles(

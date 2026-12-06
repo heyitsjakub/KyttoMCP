@@ -83,6 +83,26 @@ struct DiscoveryReadOnceTests {
         #expect(discovery.files.tomlParses[path] == 1)
     }
 
+    @Test func gatewayDoctorUsesTheSameReadAsTheMatrix() throws {
+        let home = try FakeHome()
+        defer { home.cleanUp() }
+        let paths = KyttoPaths(home: home.root)
+        let helper = home.root.appending(path: "kytto-mcp-proxy")
+        let route = UUID().uuidString
+        try home.write(#"{"mcpServers":{"demo":{"command":"\#(helper.path)","args":["--route","\#(route)"]}}}"#, to: ".claude.json")
+        let discovery = Self.discovery(home)
+        let gateway = GatewayMigrationService(
+            home: home.root, helperURL: helper, writer: ConfigWriter(backups: BackupStore(paths: paths)),
+            ledger: DigestLedger(), routes: GatewayRouteStore(paths: paths), secrets: InMemorySecretStore()
+        )
+        let pass = discovery.run(diagnosingWith: gateway)
+        let config = home.root.appending(path: ".claude.json").standardizedFileURL
+        #expect(pass.watchedFiles.contains { $0.path == config.path })
+        #expect(pass.diagnoses.contains { $0.serverID == "demo" && $0.problem == .unknownRoute })
+        #expect(discovery.files.diskReads[config.path] == 1)
+        #expect(discovery.files.jsonParses[config.path] == 1)
+    }
+
     @Test func aSecondRunReadsTheDiskAgain() throws {
         let home = try FakeHome()
         defer { home.cleanUp() }

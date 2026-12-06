@@ -9,6 +9,29 @@ without a backup.
 
 ## [Unreleased]
 
+## [1.0.9.7] — 2026-12-06
+
+Released for macOS and Windows on 2026-12-06.
+
+**Download**
+
+| Platform | File | Size | SHA-256 |
+|---|---|---:|---|
+| macOS (universal) | `KyttoMCP-1.0.9.7.dmg` | 6.6 MB | `f8812bc6f870fb49109fdd06159c54ebab25869b2d18ba34217a052a3d426b8f` |
+| Windows x64 | `Kytto-Setup-win-x64-1.0.9.7.exe` | 78.7 MB | `013c2722fffe3fa2a6b40bd5b5748d10aabf951e13f66c5d0e3e2b59c960d454` |
+
+### Fixed
+
+- **Check visible** continues after an individual request fails and names the
+  affected servers. The summary distinguishes incomplete requests from failed
+  health checks.
+- The server matrix follows in-place saves and file replacements in client
+  configuration folders. Discovered configuration files take priority in
+  folders with many unrelated JSON or TOML files on macOS.
+- The matrix and the macOS menu bar or Windows tray share one background
+  discovery pass at startup. Gateway Doctor uses the same parsed configuration
+  as the matrix during refresh.
+
 ## [1.0.9.6] — 2026-11-19
 
 Released for macOS and Windows on 2026-11-19.

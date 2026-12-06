@@ -267,9 +267,14 @@ public sealed class GatewayMigrationService
     /// </remarks>
     public IReadOnlyList<GatewayRouteDiagnosis> Diagnose()
     {
-        IReadOnlyList<GatewayRoute> known;
-        try { known = _routes.All(); }
+        try { return Diagnose(new DiscoveryReadCache(), _routes.All()); }
         catch (GatewayRouteException) { return []; }
+    }
+
+    internal IReadOnlyList<GatewayRouteDiagnosis> Diagnose(
+        DiscoveryReadCache files,
+        IReadOnlyList<GatewayRoute> known)
+    {
         var byId = new Dictionary<string, GatewayRoute>(StringComparer.Ordinal);
         foreach (var route in known) byId.TryAdd(route.Id, route);
         var currentHelperUsable = File.Exists(_helperPath) && !IsTemporaryZipExtraction(_helperPath);
@@ -279,15 +284,14 @@ public sealed class GatewayMigrationService
         {
             if (descriptor.EditableServerMap is not { } source ||
                 descriptor.ServerSchema.Shape != ServerSchema.EntryShape.McpServers) continue;
-            var path = _resolver.ResolveServerMap(source.File, descriptor.Id);
+            var path = files.ResolveServerMap(_resolver, source.File, descriptor.Id);
             IReadOnlyList<(string ServerName, string RouteID, string Command)> entries;
             try
             {
-                if (!File.Exists(path)) continue;
-                entries = GatewayEntries(File.ReadAllText(path), descriptor.Id);
+                if (files.Read(path) is null) continue;
+                entries = GatewayEntries(files, path, source);
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or
-                JsonParseException or TomlParseException or AuthoringException)
+            catch (Exception error) when (error is JsonParseException or TomlParseException or ArgumentException)
             {
                 continue;
             }
@@ -488,15 +492,15 @@ public sealed class GatewayMigrationService
     }
 
     /// <summary>Every Gateway definition in a config: its server, route and the helper path it names.</summary>
-    private IReadOnlyList<(string ServerName, string RouteID, string Command)> GatewayEntries(string text, ClientId clientId)
+    private static IReadOnlyList<(string ServerName, string RouteID, string Command)> GatewayEntries(
+        DiscoveryReadCache files,
+        string path,
+        ConfigSource.ServerMap source)
     {
-        var descriptor = _descriptors.FirstOrDefault(candidate => candidate.Id == clientId);
-        var source = descriptor?.EditableServerMap
-            ?? throw AuthoringException.NoSourceForClient(clientId);
         var result = new List<(string, string, string)>();
         if (source.Format == ConfigFormat.Json)
         {
-            var document = JsonDocument.Parse(text);
+            var document = files.Json(path);
             foreach (var member in document.ValueAt(source.ServersKey)?.Members ?? [])
             {
                 var command = member.Value["command"]?.StringValue;
@@ -509,7 +513,7 @@ public sealed class GatewayMigrationService
             return result;
         }
 
-        var toml = TomlDocument.Parse(text);
+        var toml = files.Toml(path);
         foreach (var name in toml.ServerNames(source.ServersKey))
         {
             var table = toml.Table(source.ServersKey, name);

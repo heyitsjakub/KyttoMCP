@@ -194,6 +194,26 @@ public sealed class GatewayReliabilityTests
         Assert.Equal(ClientId.Cursor, diagnosis.ClientID);
     }
 
+    [Fact]
+    public void DiscoveryAndGatewayDoctorSeeTheSameConfigEvenIfItChangesDuringThePass()
+    {
+        using var harness = new Harness();
+        var directConfig = EnableCursor(harness);
+        harness.Routes.Remove(CursorRoute);
+        var cursorPath = Path.Combine(harness.Home, ".cursor", "mcp.json");
+        var discovery = new Discovery(harness.Home, new AllInstalledLocator(), recordDigest: (path, _) =>
+        {
+            if (path == cursorPath) harness.Write(directConfig, @".cursor\mcp.json");
+        });
+
+        var pass = discovery.RunWithGateway(harness.Service(), [], watchConfigs: true);
+
+        Assert.Contains(pass.Result.Servers, server => server.Id == "github");
+        Assert.Equal(CursorRoute, Assert.Single(pass.Diagnoses).RouteID);
+        Assert.Contains(ConfigWatchTarget.File(cursorPath), pass.WatchTargets);
+        Assert.Empty(discovery.RunWithGateway(harness.Service(), [], watchConfigs: false).Diagnoses);
+    }
+
     // The credential store lost something
 
     [Fact]

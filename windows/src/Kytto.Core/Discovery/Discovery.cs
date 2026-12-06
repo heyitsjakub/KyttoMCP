@@ -1,6 +1,7 @@
 using System.Text;
 using System.Security.Cryptography;
 using Kytto.Core.Clients;
+using Kytto.Core.Gateway;
 using Kytto.Core.Health;
 using Kytto.Core.Json;
 using Kytto.Core.Model;
@@ -60,6 +61,7 @@ public sealed record ParkedEntry(ClientId ClientID, string ServerName, string So
 public sealed class Discovery
 {
     private readonly string _home;
+    private DiscoveryReadCache _files = new();
     // Projects whose `.claude\settings*.json` decided which plugins show, filled while a pass runs (§4).
     private readonly HashSet<string> _pluginProjectPaths = new(StringComparer.OrdinalIgnoreCase);
     private readonly IAppLocator _locator;
@@ -109,7 +111,9 @@ public sealed class Discovery
     /// that whole tree would turn every unrelated file write into a UI refresh.
     /// Package roots remain recursive because manifests can live below them.
     /// </remarks>
-    public IReadOnlyList<ConfigWatchTarget> WatchTargets()
+    public IReadOnlyList<ConfigWatchTarget> WatchTargets() => WatchTargets(new DiscoveryReadCache());
+
+    private IReadOnlyList<ConfigWatchTarget> WatchTargets(DiscoveryReadCache files)
     {
         var result = new Dictionary<string, ConfigWatchTarget>(StringComparer.OrdinalIgnoreCase);
         foreach (var descriptor in _descriptors)
@@ -123,7 +127,7 @@ public sealed class Discovery
                         // and writing already honour that override; watching only
                         // the registry candidates would miss an external edit to
                         // the file Kytto is actually using (§6.4).
-                        AddFile(_resolver.ResolveServerMap(map.File, descriptor.Id));
+                        AddFile(files.ResolveServerMap(_resolver, map.File, descriptor.Id));
                         // Every candidate, not just the one in use: a client
                         // reinstalled the other way starts writing somewhere Kytto
                         // was not watching.
@@ -145,7 +149,7 @@ public sealed class Discovery
                         var installed = claude.Installed.Resolve(_home);
                         AddFile(installed);
                         AddFile(claude.Settings.Resolve(_home));
-                        foreach (var path in ClaudePluginFiles(installed)) AddFile(path);
+                        foreach (var path in ClaudePluginFiles(installed, files)) AddFile(path);
                         // A project known only from `.claude.json` has its plugin settings read
                         // too, so toggling a plugin there must refresh the matrix as well.
                         foreach (var project in _pluginProjectPaths)
@@ -157,7 +161,7 @@ public sealed class Discovery
                     case ConfigSource.RegisteredPlugins { Registry: PluginRegistrySource.Codex codex }:
                         // The registration is the config already watched above; the
                         // cache is where a package arrives, so watch it as a tree.
-                        AddFile(_resolver.ResolveServerMap(codex.Config, ClientId.Codex));
+                        AddFile(files.ResolveServerMap(_resolver, codex.Config, ClientId.Codex));
                         AddTree(_resolver.Resolve(codex.Cache));
                         break;
                 }
@@ -171,6 +175,14 @@ public sealed class Discovery
         foreach (var path in _projectFolders.SelectMany(ProjectFolders.CandidatePaths))
         {
             AddFile(path);
+        }
+        // Recursive Windows watchers already cover changes to known files under their roots.
+        var trees = result.Values.Where(target => target.IncludeSubdirectories)
+            .Select(target => Path.TrimEndingDirectorySeparator(target.Path) + Path.DirectorySeparatorChar)
+            .ToArray();
+        foreach (var path in files.RequestedPaths)
+        {
+            if (!trees.Any(tree => path.StartsWith(tree, StringComparison.OrdinalIgnoreCase))) AddFile(path);
         }
         return result.Values.OrderBy(target => target.Path, StringComparer.Ordinal).ToArray();
 
@@ -188,33 +200,29 @@ public sealed class Discovery
     }
 
     /// <summary>Reads a file and records what it looked like. Null if absent.</summary>
-    private string? ReadTracked(string path)
-    {
-        byte[] data;
-        try
-        {
-            data = File.ReadAllBytes(path);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            _recordDigest?.Invoke(path, null);
-            return null;
-        }
-
-        _recordDigest?.Invoke(path, Digest.Of(data));
-
-        try
-        {
-            return new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(data);
-        }
-        catch (DecoderFallbackException)
-        {
-            return null;
-        }
-    }
+    private string? ReadTracked(string path) => _files.Read(path, _recordDigest);
 
     public DiscoveryResult Run()
     {
+        try { return ReadServers(); }
+        finally { _files = new DiscoveryReadCache(); }
+    }
+
+    internal (DiscoveryResult Result, IReadOnlyList<GatewayRouteDiagnosis> Diagnoses, IReadOnlyList<ConfigWatchTarget> WatchTargets)
+        RunWithGateway(GatewayMigrationService gateway, IReadOnlyList<GatewayRoute> routes, bool watchConfigs)
+    {
+        try
+        {
+            var result = ReadServers();
+            var diagnoses = gateway.Diagnose(_files, routes);
+            return (result, diagnoses, watchConfigs ? WatchTargets(_files) : []);
+        }
+        finally { _files = new DiscoveryReadCache(); }
+    }
+
+    private DiscoveryResult ReadServers()
+    {
+        _pluginProjectPaths.Clear();
         var clients = new List<DiscoveredClient>();
         var projectClientIDs = new List<ClientKey>();
         var diagnostics = new List<Diagnostic>();
@@ -653,8 +661,8 @@ public sealed class Discovery
         // been created yet. A first arrival may need to edit both files, and both
         // digests must come from the same discovery snapshot (§6.4).
         var denied = DeniedNames(map.Enablement);
-        var path = _resolver.ResolveServerMap(map.File, descriptor.Id);
-        if (ReadTracked(path) is not { } source)
+        var path = _files.ResolveServerMap(_resolver, map.File, descriptor.Id);
+        if (ReadTracked(path) is null)
         {
             if (File.Exists(path))
             {
@@ -673,7 +681,7 @@ public sealed class Discovery
         JsonDocument document;
         try
         {
-            document = JsonDocument.Parse(source);
+            document = _files.Json(path);
         }
         catch (JsonParseException error)
         {
@@ -797,7 +805,7 @@ public sealed class Discovery
             return;
         }
 
-        var file = _resolver.ResolveServerMap(map.File, descriptor.Id);
+        var file = _files.ResolveServerMap(_resolver, map.File, descriptor.Id);
         var seen = new HashSet<ClientKey>();
         foreach (var project in projectMembers.OrderBy(member => member.Key, StringComparer.Ordinal))
         {
@@ -929,8 +937,8 @@ public sealed class Discovery
     private SourceOutcome ReadTomlServerMap(ConfigSource.ServerMap map, ClientDescriptor descriptor)
     {
         var outcome = new SourceOutcome();
-        var path = _resolver.ResolveServerMap(map.File, descriptor.Id);
-        if (ReadTracked(path) is not { } source)
+        var path = _files.ResolveServerMap(_resolver, map.File, descriptor.Id);
+        if (ReadTracked(path) is null)
         {
             if (File.Exists(path))
             {
@@ -949,7 +957,7 @@ public sealed class Discovery
         TomlDocument document;
         try
         {
-            document = TomlDocument.Parse(source);
+            document = _files.Toml(path);
         }
         catch (TomlParseException error)
         {
@@ -1054,7 +1062,7 @@ public sealed class Discovery
         var outcome = new SourceOutcome();
         // The config the user may have redirected in Settings: the same file the
         // server map reads, so a plugin cannot be enabled in one and found in another.
-        var configPath = _resolver.ResolveServerMap(registry.Config, ClientId.Codex);
+        var configPath = _files.ResolveServerMap(_resolver, registry.Config, ClientId.Codex);
         outcome.SourceExists = File.Exists(configPath);
 
         var text = PluginTextReader();
@@ -1210,14 +1218,15 @@ public sealed class Discovery
     /// Read without recording a digest: this is only a list of paths to watch, and the
     /// discovery pass itself is what the write guard compares against.
     /// </remarks>
-    private IEnumerable<string> ClaudePluginFiles(string installedPath)
+    private static IEnumerable<string> ClaudePluginFiles(string installedPath, DiscoveryReadCache files)
     {
-        var files = new List<string>();
+        var filesToWatch = new List<string>();
         try
         {
             var info = new FileInfo(installedPath);
-            if (!info.Exists || info.Length > PluginInstallations.MaxFileBytes) return files;
-            var registry = JsonDocument.Parse(File.ReadAllText(installedPath));
+            if (!info.Exists || info.Length > PluginInstallations.MaxFileBytes) return filesToWatch;
+            if (files.Read(installedPath) is null) return filesToWatch;
+            var registry = files.Json(installedPath);
             foreach (var plugin in registry.Root["plugins"]?.Members ?? [])
             {
                 foreach (var entry in plugin.Value.Elements ?? [])
@@ -1225,15 +1234,15 @@ public sealed class Discovery
                     if (entry["installPath"]?.StringValue is { } root
                         && PluginInstallations.IsAbsoluteWindowsPath(root))
                     {
-                        files.Add(Path.Combine(root, ".mcp.json"));
-                        files.Add(Path.Combine(root, ".claude-plugin", "plugin.json"));
+                        filesToWatch.Add(Path.Combine(root, ".mcp.json"));
+                        filesToWatch.Add(Path.Combine(root, ".claude-plugin", "plugin.json"));
                     }
                     if (entry["scope"]?.StringValue is "project" or "local"
                         && entry["projectPath"]?.StringValue is { } project
                         && PluginInstallations.IsAbsoluteWindowsPath(project))
                     {
-                        files.Add(Path.Combine(project, ".claude", "settings.json"));
-                        files.Add(Path.Combine(project, ".claude", "settings.local.json"));
+                        filesToWatch.Add(Path.Combine(project, ".claude", "settings.json"));
+                        filesToWatch.Add(Path.Combine(project, ".claude", "settings.local.json"));
                     }
                 }
             }
@@ -1244,7 +1253,7 @@ public sealed class Discovery
         {
             // Nothing readable, nothing extra to watch; the registration file itself is.
         }
-        return files;
+        return filesToWatch;
     }
 
     /// <summary>
@@ -1254,10 +1263,11 @@ public sealed class Discovery
     private IReadOnlyList<string> PermissionDenyRules(ToolSwitch? toolSwitch)
     {
         if (toolSwitch is not ToolSwitch.PermissionRules rules) return [];
-        if (ReadTracked(_resolver.Resolve(rules.File)) is not { } source) return [];
+        var path = _resolver.Resolve(rules.File);
+        if (ReadTracked(path) is null) return [];
         try
         {
-            return JsonDocument.Parse(source).Root.ValueAt([.. rules.Path])?.Elements?
+            return _files.Json(path).Root.ValueAt([.. rules.Path])?.Elements?
                 .Select(element => element.StringValue)
                 .OfType<string>()
                 .ToArray() ?? [];
@@ -1275,11 +1285,11 @@ public sealed class Discovery
         if (enablement is not EnablementStrategy.DenyList deny) return empty;
 
         var path = _resolver.Resolve(deny.File);
-        if (ReadTracked(path) is not { } source) return empty;
+        if (ReadTracked(path) is null) return empty;
 
         try
         {
-            var document = JsonDocument.Parse(source);
+            var document = _files.Json(path);
             if (document.Root[deny.Key]?.Elements is not { } list) return empty;
 
             foreach (var entry in list)
@@ -1323,13 +1333,12 @@ public sealed class Discovery
         foreach (var entry in entries)
         {
             var manifestPath = Path.Combine(entry, "manifest.json");
-            if (!File.Exists(manifestPath)) continue;
-            if (ReadTracked(manifestPath) is not { } manifestText) continue;
+            if (ReadTracked(manifestPath) is null) continue;
 
             JsonDocument manifest;
             try
             {
-                manifest = JsonDocument.Parse(manifestText);
+                manifest = _files.Json(manifestPath);
             }
             catch (JsonParseException error)
             {
@@ -1359,11 +1368,11 @@ public sealed class Discovery
             // Claude Desktop treats as on.
             var settingsPath = Path.Combine(settingsRoot, $"{bundleId}.json");
             JsonDocument? settings = null;
-            if (ReadTracked(settingsPath) is { } settingsText)
+            if (ReadTracked(settingsPath) is not null)
             {
                 try
                 {
-                    settings = JsonDocument.Parse(settingsText);
+                    settings = _files.Json(settingsPath);
                 }
                 catch (JsonParseException)
                 {

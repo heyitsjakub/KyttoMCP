@@ -60,9 +60,43 @@ excessive nesting during TOML discovery. The fixes are under Unreleased in
 the changelog. Repeat the typing, dialog and discovery checks in the native
 Windows build before release.
 
-The macOS Add Server UI test also logged main-thread and thread-priority
-warnings during launch and text entry. Profile these paths in a normal app
-session to establish whether they cause a visible pause.
+The macOS Add Server UI test still logs main-thread and thread-priority
+warnings. During a separate 45-second Instruments recording of the Debug app,
+filtering the matrix, entering a name and command, and closing the form worked.
+Instruments recorded zero potential hangs at its 250 ms threshold.
+
+#### 1.0.9.7 — macOS stability and performance
+
+Completed and checked on macOS on 2026-12-04. Windows verification is pending.
+
+- [x] **Prioritize configured files in automatic discovery.** Discovery gives the
+  watcher the files it read. They get first choice of the 128 file watches, and
+  parent directories stay watched for replacements. With 140 unrelated JSON
+  files, the matrix followed an in-place edit, an atomic replacement and a
+  subsequent edit of the new file. The original build missed the first edit.
+  [ConfigWatcher.swift](../KyttoCore/Sources/KyttoCore/Write/ConfigWatcher.swift)
+- [x] **Continue Check visible after a per-server error.** A rejected health
+  request previously ended the run. The web view regression test now observes
+  another check after the rejected request and the affected name in the summary.
+  [DiscoveryStabilityTests.swift](../KyttoMCPTests/DiscoveryStabilityTests.swift)
+- [x] **Measure and improve launch responsiveness.** The menu, matrix and profiles
+  share initial discovery off the main actor. Gateway Doctor reuses its parsed
+  configs during refresh. [AppModel.swift](../KyttoMCP/AppModel.swift)
+
+On the same Mac, three fresh Debug process launches with the menu bar enabled,
+24 server rows, 12 project records and a 2 MB Claude Code config took a median
+3.28 s before and 3.05 s after, measured until XCTest found the first configured
+matrix switch. The measurement includes XCTest and WebKit startup. The
+discovery and Gateway regression test separately verifies a single read and
+parse of the shared file.
+
+**Windows handoff for 1.0.9.7.** Start from the Windows 1.0.9.6 implementation
+on the private `main` branch. Verify in-place edits and atomic saves in a crowded
+folder, exercise the shared Check visible fix in WebView2 with a failing middle
+request, and measure startup to a populated matrix before and after any native
+discovery or Gateway changes. Run the Windows tests, build the 1.0.9.7
+installer, and push the source and installer checksum to the private repository
+for the joint release.
 
 ## 5. Local MCP Firewall
 

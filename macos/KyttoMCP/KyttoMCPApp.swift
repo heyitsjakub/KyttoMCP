@@ -38,6 +38,10 @@ struct KyttoMCPApp: App {
         // enough to stall the window it is refreshing.
         let mainWindow = MainWindowLink {
             Task {
+                guard model.hasDiscoveryResult else {
+                    await model.ensureDiscovered()
+                    return
+                }
                 await model.reloadInBackground()
                 pushState()
             }

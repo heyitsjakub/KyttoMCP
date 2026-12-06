@@ -83,7 +83,10 @@ enum CommandRegistry {
             return StateDTO(model)
         }
 
-        router.register("state.get") { StateDTO(model) }
+        router.register("state.get") {
+            await model.ensureDiscovered()
+            return StateDTO(model)
+        }
 
         router.register("setup.export") { () -> PortableExportDTO in
             try PortableSetupController.export(model: model)
@@ -197,6 +200,7 @@ enum CommandRegistry {
         // MARK: - Profiles
 
         router.register("profiles.list") {
+            await model.ensureDiscovered()
             let servers = model.current().servers
             return model.profiles().map { ProfileDTO($0, servers: servers) }
         }

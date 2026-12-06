@@ -1872,6 +1872,7 @@ async function checkVisible() {
 
   const alertsBefore = contractAlertKeys();
   const failed = [];
+  const incomplete = [];
   const waiting = [];
   setState({ healthProgress: { serverName: '', index: 0, total: servers.length }, notice: null });
   try {
@@ -1879,7 +1880,13 @@ async function checkVisible() {
       setState({ healthProgress: { serverName: server.name, index: index + 1, total: servers.length } });
       setChecking(server.id, true);
       try {
-        const result = await invoke('health.check', { serverID: server.id });
+        let result;
+        try {
+          result = await invoke('health.check', { serverID: server.id });
+        } catch {
+          incomplete.push(server.name);
+          continue;
+        }
         applyState(result.state);
         if (result.health.status === 'failed') failed.push(server.name);
         if (result.health.status === 'needsAuthorization') waiting.push(server.name);
@@ -1887,14 +1894,16 @@ async function checkVisible() {
         setChecking(server.id, false);
       }
     }
-    const messages = [`Checked ${servers.length} visible server${servers.length === 1 ? '' : 's'}.`];
+    const checked = servers.length - incomplete.length;
+    const messages = [`Checked ${checked} visible server${checked === 1 ? '' : 's'}.`];
+    if (incomplete.length) messages.push(`Could not complete the check for ${incomplete.join(', ')}.`);
     if (leftOut) messages.push(leftOut);
-    if (failed.length > 0) messages.push(`${failed.length} failed; open their details for the reason.`);
+    if (failed.length > 0) messages.push(`Failed health checks: ${failed.join(', ')}.`);
     if (waiting.length > 0) messages.push(`${waiting.length} ${waiting.length === 1 ? 'requires' : 'require'} sign-in.`);
     const contract = contractNotice(newContractAlerts(alertsBefore));
     if (contract) messages.push(contract.message);
     const notice = {
-      kind: failed.length > 0 || waiting.length > 0 || contract ? 'warning' : 'info',
+      kind: incomplete.length > 0 || failed.length > 0 || waiting.length > 0 || contract ? 'warning' : 'info',
       message: messages.join(' '),
     };
     setState({ notice });

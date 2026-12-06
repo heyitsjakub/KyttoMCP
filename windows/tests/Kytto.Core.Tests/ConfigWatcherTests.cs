@@ -29,6 +29,31 @@ public sealed class ConfigWatcherTests : IDisposable
     }
 
     [Fact]
+    public void AConfigInACrowdedDirectoryIsWatchedThroughEditsAndReplacement()
+    {
+        Directory.CreateDirectory(_root);
+        var config = Path.Combine(_root, "settings.json");
+        File.WriteAllText(config, "{}");
+        using var changed = new AutoResetEvent(false);
+        using var watcher = new ConfigWatcher([ConfigWatchTarget.File(config)],
+            () => changed.Set(), TimeSpan.FromMilliseconds(40));
+
+        for (var index = 0; index < 300; index++)
+        {
+            File.WriteAllText(Path.Combine(_root, $"other-{index}.json"), "{}");
+        }
+        Assert.False(changed.WaitOne(TimeSpan.FromMilliseconds(250)));
+
+        File.AppendAllText(config, "\n");
+        Assert.True(changed.WaitOne(TimeSpan.FromSeconds(10)), "The in-place edit went unnoticed.");
+
+        var replacement = Path.Combine(_root, "settings.tmp");
+        File.WriteAllText(replacement, "{\"new\":true}");
+        File.Move(replacement, config, overwrite: true);
+        Assert.True(changed.WaitOne(TimeSpan.FromSeconds(10)), "The replacement went unnoticed.");
+    }
+
+    [Fact]
     public void InstalledPackageTreesRemainRecursive()
     {
         Directory.CreateDirectory(_root);

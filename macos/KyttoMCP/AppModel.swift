@@ -279,6 +279,12 @@ final class AppModel {
         return reload()
     }
 
+    var hasDiscoveryResult: Bool { cached != nil }
+
+    func ensureDiscovered() async {
+        if cached == nil { await reloads.joinOrStart() }
+    }
+
     /// Re-reads every client's configuration now, on the main actor.
     ///
     /// For the write paths: a command that has just written answers with the
@@ -345,14 +351,16 @@ final class AppModel {
         let previousDismissed = dismissedRestartClients
         cached = output.result
         reconcileRestartState(using: output.result)
-        refreshGatewayFindings()
+        let previousGatewayFindings = gatewayFindings
+        gatewayFindings = output.gatewayFindings
         let changed = previous != output.result
+            || gatewayFindings != previousGatewayFindings
             || pendingRestarts != previousRestarts
             || dismissedRestartClients != previousDismissed
         if changed || alwaysNotify { onStateChanged?() }
         // Re-arm each time: a client that just gained a config directory becomes
         // watchable only once it exists.
-        watcher.watch(directories: output.watchedDirectories)
+        watcher.watch(directories: output.watchedDirectories, files: output.watchedFiles)
         return changed
     }
 
@@ -361,15 +369,21 @@ final class AppModel {
         let settings: KyttoSettings
         let parkStore: ParkStore
         let metadata: MetadataStore
+        let gateway: GatewayMigrationService
+        let routes: GatewayRouteStore
+        let activity: GatewayActivityStore
     }
 
     private nonisolated struct DiscoveryOutput: Sendable {
         let result: DiscoveryResult
         let watchedDirectories: [URL]
+        let watchedFiles: [URL]
+        let gatewayFindings: [String: [DoctorFinding]]
     }
 
     private func discoveryInput() -> DiscoveryInput {
-        DiscoveryInput(home: home, settings: settings, parkStore: parkStore, metadata: metadata)
+        DiscoveryInput(home: home, settings: settings, parkStore: parkStore, metadata: metadata,
+                       gateway: gatewayMigration, routes: gatewayRoutes, activity: gatewayActivity)
     }
 
     /// Everything a pass does, with nothing borrowed from the main actor.
@@ -384,7 +398,11 @@ final class AppModel {
             additionalDescriptors: input.settings.customConfigSources.map(ClientRegistry.customDescriptor)
                 + input.settings.projectFolders.flatMap { ClientRegistry.projectDescriptors(for: $0) }
         )
-        return DiscoveryOutput(result: discovery.run(), watchedDirectories: discovery.watchedDirectories())
+        let pass = discovery.run(diagnosingWith: input.gateway)
+        let findings = Self.findings(diagnoses: pass.diagnoses, routes: (try? input.routes.all()) ?? [],
+                                     activity: input.activity)
+        return DiscoveryOutput(result: pass.result, watchedDirectories: discovery.watchedDirectories(),
+                               watchedFiles: pass.watchedFiles, gatewayFindings: findings)
     }
 
     // MARK: - Portable setup (native file selection and secret inputs)
@@ -1219,7 +1237,8 @@ final class AppModel {
 
     func activity(limit: Int = 500) -> GatewayActivitySummary {
         let summary = gatewayActivity.summary(limit: limit)
-        refreshGatewayFindings(events: summary.events)
+        gatewayFindings = Self.findings(diagnoses: gatewayMigration.diagnose(), routes: routes(),
+                                        activity: gatewayActivity, events: summary.events)
         return summary
     }
 
@@ -1307,21 +1326,19 @@ final class AppModel {
 
     /// Re-derives the Gateway findings Doctor shows. Reads configs and, unless
     /// the caller already has them, the journal's tail; never the keychain.
-    private func refreshGatewayFindings(events: [GatewayEvent]? = nil) {
-        let known = routes()
-        let diagnoses = gatewayMigration.diagnose()
+    private nonisolated static func findings(diagnoses: [GatewayRouteDiagnosis], routes known: [GatewayRoute],
+                                             activity: GatewayActivityStore, events: [GatewayEvent]? = nil) -> [String: [DoctorFinding]] {
         // Without a route or a Gateway definition there is nothing to explain,
         // and no reason to read the journal.
         guard !known.isEmpty || !diagnoses.isEmpty else {
-            gatewayFindings = [:]
-            return
+            return [:]
         }
         // The journal outlives a route. Once a server is back in Direct mode,
         // what its Gateway sessions did is history, not something to act on.
-        let live = (events ?? gatewayActivity.summary().events).filter { event in
+        let live = (events ?? activity.summary().events).filter { event in
             known.contains { $0.serverID == event.serverID && $0.clientID.rawValue == event.clientID }
         }
-        gatewayFindings = GatewayDoctor.findings(diagnoses: diagnoses, events: live, routes: known)
+        return GatewayDoctor.findings(diagnoses: diagnoses, events: live, routes: known)
     }
 
     /// Narrows what one route exposes to its client (§7.11).

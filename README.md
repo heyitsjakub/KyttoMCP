@@ -5,7 +5,7 @@
 Free and **open source** under the MIT License — the full source of both the macOS
 and the Windows app lives in this repository. Read it, build it, or send a pull request.
 
-[![Version](https://img.shields.io/badge/beta-1.0.9.6-blue)](https://github.com/heyitsjakub/KyttoMCP/releases)
+[![Version](https://img.shields.io/badge/beta-1.0.9.7-blue)](https://github.com/heyitsjakub/KyttoMCP/releases)
 [![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey)](https://kytto.jakubhecht.sk/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-brightgreen)](LICENSE)
 [![Open source](https://img.shields.io/badge/open%20source-yes-brightgreen)](#source-code)
@@ -103,7 +103,7 @@ Custom sources are read-only and are not an additional writable client. Project 
 
 ## Install
 
-Download from [kytto.jakubhecht.sk](https://kytto.jakubhecht.sk/) or from GitHub Releases: Beta 1.0.9.6 for macOS ([v1.0.9.6](https://github.com/heyitsjakub/KyttoMCP/releases/tag/v1.0.9.6)) and Beta 1.0.9.6 for Windows ([v1.0.9.6-windows](https://github.com/heyitsjakub/KyttoMCP/releases/tag/v1.0.9.6-windows)).
+Download from [kytto.jakubhecht.sk](https://kytto.jakubhecht.sk/) or from GitHub Releases: Beta 1.0.9.7 for macOS ([v1.0.9.7](https://github.com/heyitsjakub/KyttoMCP/releases/tag/v1.0.9.7)) and Beta 1.0.9.7 for Windows ([v1.0.9.7-windows](https://github.com/heyitsjakub/KyttoMCP/releases/tag/v1.0.9.7-windows)).
 
 ### macOS
 
@@ -121,12 +121,12 @@ Run the setup file. Microsoft Defender SmartScreen will appear for the same reas
 
 ```sh
 # macOS
-shasum -a 256 KyttoMCP-1.0.9.6.dmg
-# 3382f22b2a69f9400598ac5908407d67c739276b832e60ca78bcbb4f1dd3ace7
+shasum -a 256 KyttoMCP-1.0.9.7.dmg
+# f8812bc6f870fb49109fdd06159c54ebab25869b2d18ba34217a052a3d426b8f
 
 # Windows (PowerShell)
-Get-FileHash Kytto-Setup-win-x64-1.0.9.6.exe -Algorithm SHA256
-# b013ef869fd0bb99b15940dc55149de9c3e24722bc69d2b1e91d8f484fc3648d
+Get-FileHash Kytto-Setup-win-x64-1.0.9.7.exe -Algorithm SHA256
+# 013c2722fffe3fa2a6b40bd5b5748d10aabf951e13f66c5d0e3e2b59c960d454
 ```
 
 ## Local by design

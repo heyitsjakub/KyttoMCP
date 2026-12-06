@@ -158,6 +158,12 @@ internal sealed class TrayController : IDisposable
     {
         if (_icon?.ContextMenuStrip is not { } menu) return;
         menu.Items.Clear();
+        if (!_model.HasDiscoveryResult)
+        {
+            menu.Items.Add(new Forms.ToolStripMenuItem("Reading configuration…") { Enabled = false });
+            AddAppActions(menu);
+            return;
+        }
 
         var client = PreferredClient();
         var state = _model.Current();
@@ -200,6 +206,11 @@ internal sealed class TrayController : IDisposable
             }
         }
 
+        AddAppActions(menu);
+    }
+
+    private void AddAppActions(Forms.ContextMenuStrip menu)
+    {
         menu.Items.Add(new Forms.ToolStripSeparator());
         var open = new Forms.ToolStripMenuItem("Open Kytto");
         open.Click += (_, _) => Show();
@@ -261,6 +272,7 @@ internal sealed class TrayController : IDisposable
 
     private string Summary()
     {
+        if (!_model.HasDiscoveryResult) return "Kytto";
         var servers = _model.Current().Servers;
         var active = servers.Count(server =>
             server.EnabledIn.Values.Contains(Enablement.Enabled));

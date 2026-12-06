@@ -266,6 +266,16 @@ public partial class MainWindow : Window
         Caption.SyncMaximiseGlyph(WindowState);
         PlaceCaptionButtons();
 
+        try
+        {
+            await _model.EnsureDiscoveredAsync();
+            _tray?.Refresh();
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // The page can show a failed state.get and retry on reload (§7.14).
+            Log.Failure("startup discovery", error);
+        }
         await RunProbeAsync();
     }
 
@@ -577,6 +587,7 @@ public partial class MainWindow : Window
         _settingsOpen = true;
         try
         {
+            await _model.EnsureDiscoveredAsync();
             var settings = new SettingsWindow(_model, SupportLinkLauncher) { Owner = this };
             _settingsWindow = settings;
             if (settings.ShowDialog() != true) return;

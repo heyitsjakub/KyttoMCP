@@ -105,7 +105,8 @@ public final class ConfigWatcher: @unchecked Sendable {
     private func arm() {
         dispatchPrecondition(condition: .onQueue(queue))
 
-        let directories = Set(requestedDirectories.compactMap(Self.nearestExistingDirectory).map(\.path))
+        let parents = Set(requestedDirectories + requestedFiles.map { $0.deletingLastPathComponent() })
+        let directories = Set(parents.compactMap(Self.nearestExistingDirectory).map(\.path))
         for (path, entry) in directorySources
         where !directories.contains(path) || Self.identity(of: path) != entry.identity {
             // A directory deleted and created again is a new inode; the old
@@ -137,11 +138,15 @@ public final class ConfigWatcher: @unchecked Sendable {
     /// that actually changes, plus the config-looking files in each requested
     /// directory.
     private func wantedFiles() -> Set<String> {
-        var result: Set<String> = []
+        var explicit: Set<String> = []
         for url in requestedFiles {
             let path = url.resolvingSymlinksInPath().path
-            if Self.isRegularFile(path) { result.insert(path) }
+            if Self.isRegularFile(path) { explicit.insert(path) }
         }
+        if explicit.count >= Self.maximumFileWatches {
+            return Set(explicit.sorted().prefix(Self.maximumFileWatches))
+        }
+        var result = explicit
         for directory in requestedDirectories {
             let directory = directory.standardizedFileURL
             guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { continue }
@@ -153,9 +158,8 @@ public final class ConfigWatcher: @unchecked Sendable {
         }
         guard result.count > Self.maximumFileWatches else { return result }
         // Explicitly requested files first, then the rest in a stable order.
-        let explicit = requestedFiles.map { $0.resolvingSymlinksInPath().path }.filter(result.contains)
         let rest = result.subtracting(explicit).sorted()
-        return Set((explicit + rest).prefix(Self.maximumFileWatches))
+        return explicit.union(rest.prefix(Self.maximumFileWatches - explicit.count))
     }
 
     private func makeSource(

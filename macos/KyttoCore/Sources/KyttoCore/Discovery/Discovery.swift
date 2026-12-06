@@ -143,8 +143,21 @@ public struct Discovery: Sendable {
     }
 
     public func run() -> DiscoveryResult {
-        // The next pass reads the disk again, not what this one saw.
         defer { files.removeAll() }
+        return readServers()
+    }
+
+    /// The matrix and Gateway Doctor see the same version of each client file.
+    public func run(diagnosingWith gateway: GatewayMigrationService) -> (
+        result: DiscoveryResult, diagnoses: [GatewayRouteDiagnosis], watchedFiles: [URL]
+    ) {
+        defer { files.removeAll() }
+        let result = readServers()
+        let diagnoses = gateway.diagnose(using: files)
+        return (result, diagnoses, files.requestedFiles)
+    }
+
+    private func readServers() -> DiscoveryResult {
         var clients: [DiscoveredClient] = []
         var diagnostics: [Diagnostic] = []
         // Keyed by `Server.identity`, so the same name in three clients is one row.
@@ -796,7 +809,7 @@ public struct Discovery: Sendable {
         outcome.sourceExists = true
 
         for manifestURL in Self.bundledManifestURLs(root: directory, manifestName: manifestName) {
-            guard let text = try? String(contentsOf: manifestURL, encoding: .utf8),
+            guard let text = files.file(at: manifestURL)?.text,
                   let document = try? JSONDocument.parse(text),
                   let members = document.root[serversKey]?.members
             else { continue }
@@ -904,7 +917,8 @@ public struct Discovery: Sendable {
 
             let manifest: JSONDocument
             do {
-                manifest = try JSONDocument.parse(String(contentsOf: manifestURL, encoding: .utf8))
+                guard let text = files.file(at: manifestURL)?.text else { throw CocoaError(.fileReadUnknown) }
+                manifest = try parseJSON(text, at: manifestURL)
             } catch {
                 outcome.diagnostics.append(
                     Diagnostic(

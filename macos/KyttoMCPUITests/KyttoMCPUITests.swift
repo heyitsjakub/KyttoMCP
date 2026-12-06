@@ -115,6 +115,36 @@ final class KyttoMCPUITests: XCTestCase {
         )
     }
 
+    /// Includes the first usable web matrix, which the native launch metric alone misses.
+    @MainActor
+    func testLaunchToPopulatedMatrix() throws {
+        let (app, home) = try KyttoUITestHome.application(for: self)
+        let settingsURL = home.appending(path: "Library/Application Support/Kytto/settings.json")
+        var settings = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: settingsURL)) as? [String: Any])
+        settings["menuBarEnabled"] = true
+        try JSONSerialization.data(withJSONObject: settings).write(to: settingsURL)
+
+        let servers = Dictionary(uniqueKeysWithValues: (1...24).map {
+            ("Service-\($0)", ["command": "/usr/bin/true"])
+        })
+        let config: [String: Any] = [
+            "mcpServers": servers,
+            "projects": Dictionary(uniqueKeysWithValues: (1...12).map {
+                (home.appending(path: "project-\($0)").path, ["mcpServers": [:]])
+            }),
+            "history": Array(repeating: String(repeating: "x", count: 1000), count: 2000),
+        ]
+        try JSONSerialization.data(withJSONObject: config).write(to: home.appending(path: ".claude.json"))
+        for _ in 0..<3 {
+            let start = ProcessInfo.processInfo.systemUptime
+            app.launch()
+            let row = app.switches["Service-1 in Claude Code"]
+            XCTAssertTrue(row.waitForExistence(timeout: 15))
+            print("Populated matrix ready in \(ProcessInfo.processInfo.systemUptime - start) s")
+            app.terminate()
+        }
+    }
+
     @MainActor
     func testLaunchPerformance() throws {
         let (app, _) = try KyttoUITestHome.application(for: self)
