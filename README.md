@@ -22,11 +22,13 @@ and the Windows app lives in this repository. Read it, build it, or send a pull 
 
 A test server passes its health check. One command changes the description of its only tool, with the same server version and the same input schema, and the next health check shows the old and the new text side by side. Contract Guard flags the change for review; it does not block the server or edit a config. `drift-fixture` is a harmless server written for this demonstration, and the instruction in its description is a sample that does nothing. Recorded on Windows with Beta 1.0.9.3 and trimmed from a 59-second take with hard cuts only; one line of the matrix is covered because it showed a local path. [What else Kytto reads in a tool definition](#what-kytto-does).
 
-### See it work — 72 seconds, no narration
+### From Cursor to Codex in 37 seconds
 
-https://github.com/user-attachments/assets/e8e91309-8f4a-4ba5-9a1d-ac306b51d664
+https://github.com/user-attachments/assets/83fc91cf-059b-447e-ab2d-64eac0fc8c77
 
-Eleven MCP servers across four clients, one of them refusing to start. Kytto switches a server on for Claude Code, shows the stderr behind the failing one, and measures what each server costs in context. Recorded unedited on Windows with Beta 1.0.2 — [also on the site](https://kytto.jakubhecht.sk/#demo).
+Preview the `repo-helper` server in a Cursor project, copy its definition from `.cursor/mcp.json` to `~/.codex/config.toml`, then click **Undo**. Only the Codex copy disappears. The original project file stays untouched.
+
+KyttoMCP Beta 1.0.9.7 on macOS · Simulated import with sample data · English captions, no sound · [Watch on the website](https://kytto.jakubhecht.sk/#demo)
 
 ## The problem
 
