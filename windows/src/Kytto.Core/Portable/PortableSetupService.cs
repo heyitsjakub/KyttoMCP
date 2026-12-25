@@ -278,7 +278,9 @@ public sealed partial class PortableSetupService
                     {
                         throw PortableSetupException.Conflict($"{copy.Name} in {clientId.Raw()} (parked)");
                     }
-                    if (Exists(text, map, identity, display))
+                    var owner = _descriptors.First(descriptor => descriptor.Id == clientId);
+                    var schema = owner.ServerSchema;
+                    if (Exists(text, map, schema, identity, display))
                     {
                         throw PortableSetupException.Conflict($"{copy.Name} in {clientId.Raw()}");
                     }
@@ -306,8 +308,6 @@ public sealed partial class PortableSetupService
                     }
 
                     var enabled = enableImportedServers && copy.WasEnabled;
-                    var owner = _descriptors.First(descriptor => descriptor.Id == clientId);
-                    var schema = owner.ServerSchema;
                     if (map.Format == ConfigFormat.Json && copy.Transport == Transport.Sse && !schema.AcceptsSse)
                     {
                         throw PortableSetupException.Invalid(
@@ -323,7 +323,7 @@ public sealed partial class PortableSetupService
                                 parks.Add(new ParkEdit(
                                     clientId,
                                     copy.Name,
-                                    RenderJson(copy, draft, Resolve, JsonDocument.Parse(text), map.ServersKey, schema: schema)));
+                                    RenderJson(copy, draft, Resolve, JsonDocument.Parse(text), [map.ServersKey], schema: schema)));
                                 break;
                             case EnablementStrategy.Presence:
                             case EnablementStrategy.InlineFlag:
@@ -675,12 +675,13 @@ public sealed partial class PortableSetupService
         }
     }
 
-    private static bool Exists(string text, ConfigSource.ServerMap source, string identity, string display)
+    private static bool Exists(
+        string text, ConfigSource.ServerMap source, ServerSchema schema, string identity, string display)
     {
         try
         {
             return source.Format == ConfigFormat.Json
-                ? JsonDocument.Parse(text).ServerKey(identity, source.ServersKey) is not null
+                ? JsonDocument.Parse(text).ServerPath(identity, source.ServersKey, schema) is not null
                 : TomlDocument.Parse(text).ServerName(identity, source.ServersKey) is not null;
         }
         catch (Exception error) when (error is JsonEditException or TomlEditException)

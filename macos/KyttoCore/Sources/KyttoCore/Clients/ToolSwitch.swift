@@ -235,6 +235,7 @@ extension ToolSwitch {
         in text: String,
         mapKey: String,
         serversKey: String,
+        schema: ServerSchema,
         from oldServer: String,
         to newServer: String
     ) throws -> String {
@@ -244,8 +245,8 @@ extension ToolSwitch {
         let document = try JSONDocument.parse(text)
         guard let members = document.root[mapKey]?.members else { return text }
 
-        let otherPrefixes = (document.root[serversKey]?.keys ?? [])
-            .map { ToolFilter.sanitized($0) + "_" }
+        let otherPrefixes = try document.serverEntries(under: serversKey, schema: schema)
+            .map { ToolFilter.sanitized($0.member.key) + "_" }
             .filter { $0 != oldPrefix && $0 != newPrefix && $0.hasPrefix(oldPrefix) }
         func moves(_ key: String) -> Bool {
             key.hasPrefix(oldPrefix) && !otherPrefixes.contains(where: key.hasPrefix)

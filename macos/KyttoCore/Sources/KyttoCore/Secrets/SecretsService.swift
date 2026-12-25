@@ -218,12 +218,14 @@ public struct SecretsService: Sendable {
                     for usage in usages {
                         let current = try JSONDocument.parse(text)
                         // The spelling this file uses, which need not be the row's.
-                        guard let name = try current.serverKey(for: usage.serverID, under: source.serversKey) else {
+                        guard let path = try current.serverPath(
+                            for: usage.serverID, under: source.serversKey, schema: descriptor.serverSchema
+                        ) else {
                             parkedUsages.append(usage)
                             continue
                         }
                         text = try Self.replacingEnvironmentValue(
-                            record.key, with: newValue, in: current, at: [source.serversKey, name],
+                            record.key, with: newValue, in: current, at: path,
                             environmentKey: descriptor.serverSchema.environmentKey
                         )
                     }

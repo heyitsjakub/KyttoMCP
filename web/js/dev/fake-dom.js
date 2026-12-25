@@ -55,6 +55,12 @@ export class FakeElement {
     }
   }
 
+  before(...nodes) {
+    const siblings = this.parent.children;
+    siblings.splice(siblings.indexOf(this), 0, ...nodes);
+    for (const node of nodes) node.parent = this.parent;
+  }
+
   replaceChildren(...nodes) {
     this.children = [];
     this.append(...nodes);

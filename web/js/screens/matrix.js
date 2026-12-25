@@ -171,8 +171,9 @@ export function render(root, changes) {
   if (availableUpdate) content.append(availableUpdate);
 
   const currentNotice = state.notice ?? state.leavingNotice;
-  if (currentNotice) content.append(notice(currentNotice, !state.notice));
-  else began('notice', null);
+  const noticeInSheet = Boolean(state.sheet && state.notice && state.sheetNotice === state.notice);
+  if (currentNotice && !noticeInSheet) content.append(notice(currentNotice, !state.notice));
+  else if (!currentNotice) began('notice', null);
 
   let screen;
   if (state.panel === 'backups') {
@@ -235,6 +236,9 @@ function updateDialog(root, workspace, state) {
   if (!modal) return;
   root.append(modal);
   const body = modal.querySelector('.sheet-body');
+  if (body && state.sheet && state.notice && state.sheetNotice === state.notice) {
+    body.before(notice(state.notice));
+  }
   if (body) body.scrollTop = (state.sheet ?? state.leavingSheet)?.scrollTop ?? 0;
 }
 
@@ -436,7 +440,7 @@ function counts(state) {
   );
   const enabledCount = enabledServers.length;
   line.append(countMetric(state.servers.length, 'servers', 'primary'));
-  line.append(countMetric(enabledCount, 'active', 'active'));
+  line.append(countMetric(enabledCount, 'enabled', 'active'));
 
   // The headline number: what the enabled servers cost in context (§7.1). The
   // share of the window is the part anyone actually reasons about, so it is

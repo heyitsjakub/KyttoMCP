@@ -196,6 +196,7 @@ attached custom sources follow them with opaque `custom.<uuid>` ids.
 | `scopeLabel` | Optional user-visible profile or workspace name |
 | `toolBudget` | `{ toolCount, maskedToolCount, unmeasuredServerIDs, limit, state, pastLimitSummary }` — see below |
 | `toolSwitchSummary` | One sentence on what switching a single tool off writes in this client, or null when only Gateway mode can hide its tools (§7.11) |
+| `supportsGateway` | Whether Gateway mode can write this client's entries. The page offers “Use Gateway…” unless this is `false` |
 | `canRestart` | True when `restarts.restart` can quit and reopen this client's app (an installed desktop app that reads its configuration at launch). False for terminal clients and read-only sources |
 | `restartCaveat` | One sentence on what Restart now does not reach — terminal sessions of the client's launcher — or null |
 
@@ -597,7 +598,10 @@ The reply is an absolute path — see [Known deviations](#known-deviations).
 ```
 
 Scans only the selected local directory. It recognizes known JSON/JSONC/TOML MCP
-maps and reports likely Node/Python entry points as suggestions. It never runs a
+maps and reports likely Node/Python entry points as suggestions, one for each
+`bin` command of a package and never one outside the chosen folder.
+`detectedClientIDs` names the clients that already have a server of that name;
+for an unknown name it is the client whose folder holds the file. It never runs a
 command, follows symlinked directories or writes a file. Files larger than 1 MB
 are skipped and counted in `warnings`, and the scan runs off the main thread.
 Candidate ids are opaque and valid only until the next scan.
@@ -678,7 +682,8 @@ front-matter `name` and `description`. It never executes or modifies a skill.
     "scopeLabel": "Claude · global", "pathDisplay": "~/.claude/skills/pdf",
     "metadataStatus": "complete" | "missingName" | "missingDescription"
       | "missingNameAndDescription" | "unreadable",
-    "isDuplicate": false, "hasConflict": false, "duplicateGroup": "…"
+    "isDuplicate": false, "hasConflict": false, "duplicateGroup": "…",
+    "warnings": ["Another discovered skill has identical content."]
   }],
   "warnings": ["Could not read the Codex · global skills directory."],
   "roots": ["Codex · global", "Claude · global", "…"]

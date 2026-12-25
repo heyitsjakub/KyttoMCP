@@ -206,7 +206,7 @@ function skillsInventory(reply) {
       description: entry.description ?? '',
       locationDisplay: entry.pathDisplay,
       status: entry.metadataStatus,
-      warnings: [],
+      warnings: list(entry.warnings),
       agent: entry.agent,
       scope: entry.scope,
       scopeLabel: entry.scopeLabel,

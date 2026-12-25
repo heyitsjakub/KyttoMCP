@@ -283,7 +283,7 @@ definition from the route when the stored original is gone
 |---|---|---|
 | Antigravity | `~/.gemini/config/mcp_config.json` (`mcpServers`)<br>Windows `%USERPROFILE%\.gemini\config\mcp_config.json` | `"disabled": true` on the entry |
 | Devin Desktop (Windsurf until June 2026) | `~/.config/devin/mcp_config.json` (`mcpServers`)<br>Windows `%APPDATA%\devin\mcp_config.json` | `"disabled": true` on the entry |
-| OpenCode | `~/.config/opencode/opencode.json` (`mcp`)<br>Windows `%USERPROFILE%\.config\opencode\opencode.json` | `"enabled": false` on the entry |
+| OpenCode | `~/.config/opencode/opencode.json` (`mcp`)<br>Windows `%USERPROFILE%\.config\opencode\opencode.json` | `"enabled": false` on the entry; `"disabled": true` for a v2 entry under `mcp.servers` |
 
 These three are JSON, but they do not all spell an entry the way the first
 five do, so the per-server shape is data on the descriptor (`ServerSchema`)
@@ -428,7 +428,7 @@ Row states:
 - gray dot — not checked yet
 - warning-tinted row — token weight above threshold (default 20k)
 
-Header shows total configured / active count and summed token weight of enabled servers.
+Header shows total configured / enabled count and summed token weight of enabled servers.
 
 Footer bar shows pending-restart warning: *"Restart Claude Desktop to apply 2 changes"* — clients hold config in memory and only pick up changes on restart. Do not try to work around this, just state it clearly. Also show last backup timestamp. Where the client is an installed desktop app that reads its config at launch, the notice also offers **Restart now** (and **Restart all** for several): after a confirmation that names the apps and warns about unsaved work, Kytto asks each app to quit the way its own Quit command would, reopens it in the background and only then clears its notice. It never force-quits; an app that refuses keeps its notice and "I restarted". Terminal clients keep "I restarted" only — Kytto cannot restart a shell session.
 

@@ -1979,6 +1979,19 @@ th.col-client.idle .app-icon {
   vertical-align: middle;
 }
 
+/* No status dot to line up with here, so the path starts where the client does. */
+.backups-table .server-command {
+  margin-left: 0;
+}
+
+/* The pinned column is opaque because the matrix scrolls sideways under it.
+   These lists do not scroll sideways, and the fill read as a stray band. */
+.backups-table tbody .col-server,
+.client-servers tbody .col-server {
+  position: static;
+  background-color: transparent;
+}
+
 /* Sheets ------------------------------------------------------------------ */
 
 .sheet-backdrop {
@@ -2219,6 +2232,11 @@ th.col-client.idle .app-icon {
   padding-left: 20px;
 }
 
+/* The numbers belong inside the section's left edge, not outside it. */
+.arg-list {
+  padding-left: 26px;
+}
+
 .plain-list {
   list-style: none;
   padding-left: 0;
@@ -2270,6 +2288,18 @@ th.col-client.idle .app-icon {
 
 .client-action .button {
   white-space: nowrap;
+}
+
+.clients-table .client-state > span:first-child {
+  white-space: nowrap;
+}
+
+.sheet .client-state > span {
+  margin: 0 6px 0 0;
+}
+
+.sheet .client-action .button + .button {
+  margin-top: 6px;
 }
 
 .client-state.enabled {
@@ -4247,6 +4277,12 @@ body[data-stubbed='true'] .statusbar::after {
 
 .server-health-label {
   white-space: nowrap;
+}
+
+/* Configured is the ordinary case and stays quiet; the exceptions step back
+   further, never into the green and red that belong to a check. */
+.server-config-label:not(.enabled) {
+  color: var(--text-faint);
 }
 
 .server-health-label.ok {

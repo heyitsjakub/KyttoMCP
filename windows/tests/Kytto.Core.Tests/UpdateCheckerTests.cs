@@ -191,6 +191,8 @@ public sealed class UpdateCheckerTests : IDisposable
     public async Task VersionComparisonPadsMissingTrailingComponents()
     {
         Assert.True(UpdateChecker.CompareVersions("1.0.5", "1.0.4") > 0);
+        Assert.True(UpdateChecker.CompareVersions("1.1", "1.0.9.7") > 0);
+        Assert.Equal(0, UpdateChecker.CompareVersions("1.1", "1.1.0.0"));
         Assert.Equal(0, UpdateChecker.CompareVersions("1.0.4", "1.0.4.0"));
         Assert.True(UpdateChecker.CompareVersions("1.0.4-beta", "1.0.4.0") == 0);
     }

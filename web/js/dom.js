@@ -151,6 +151,10 @@ export const GLYPH = {
   ],
 };
 
+/// Icons the shell had no picture for. Every render builds the page again, and
+/// asking again each time left the square blank until the answer came back.
+const missingIcons = new Set();
+
 /**
  * A client's real application icon, from the shell.
  *
@@ -164,7 +168,7 @@ export function clientIcon(client) {
   if (client.isReadOnly || client.iconAsset === 'client-custom') return customFileIcon();
 
   const url = clientIconURL(client.id);
-  if (!url) return initialsTile(client.displayName);
+  if (!url || missingIcons.has(url)) return initialsTile(client.displayName);
 
   const image = el('img', 'app-icon');
   image.src = url;
@@ -172,7 +176,10 @@ export function clientIcon(client) {
   image.draggable = false;
   image.addEventListener(
     'error',
-    () => image.replaceWith(initialsTile(client.displayName)),
+    () => {
+      missingIcons.add(url);
+      image.replaceWith(initialsTile(client.displayName));
+    },
     { once: true },
   );
   return image;
@@ -187,7 +194,11 @@ const initialsTile = (displayName) => {
     words.length > 1
       ? words.map((word) => word[0]).join('')
       : (words[0] ?? '').slice(0, 2);
-  return el('span', 'app-icon fallback', initials.slice(0, 2).toUpperCase());
+  const tile = el('span', 'app-icon fallback', initials.slice(0, 2).toUpperCase());
+  // A picture like the icon it stands in for: the name is always beside it or
+  // on the element around it, so it must not be read out as well.
+  tile.setAttribute('aria-hidden', 'true');
+  return tile;
 };
 
 /// A product-neutral file mark for an explicitly attached configuration source.

@@ -1,4 +1,5 @@
 using System.Text;
+using Kytto.Core.Clients;
 
 namespace Kytto.Core.Json;
 
@@ -148,8 +149,58 @@ public static class JsonEditor
     }
 
     /// <summary>
-    /// The key a server goes by in this file's server map, or null if it is not
-    /// there.
+    /// The nested server map, when this file has one: OpenCode v2's <c>mcp.servers</c>.
+    /// A v1 server that happens to be called <c>servers</c> is told apart the way
+    /// OpenCode does it, by its <c>type</c>.
+    /// </summary>
+    internal static JsonNode? NestedServerMap(this JsonDocument self, string serversKey, ServerSchema schema)
+    {
+        if (schema.NestedServersKey is not { } nested) return null;
+        // Two of them is refused like any other duplicate key (§6.3).
+        var member = SoleMember(nested, self.ValueAt(serversKey)?.Members ?? [], [serversKey]);
+        return member is null || IsDirectEntry(member.Value) ? null : member.Value;
+    }
+
+    private static bool IsDirectEntry(JsonNode node) => node["type"]?.StringValue is "local" or "remote";
+
+    /// <summary>
+    /// Every entry of the server map with the path it sits at. Where a client reads two
+    /// maps, the one that wins comes first, and settings that share the outer map
+    /// (<c>mcp.timeout</c>) are not entries.
+    /// </summary>
+    internal static IReadOnlyList<(string[] Path, JsonMember Member)> ServerEntries(
+        this JsonDocument self,
+        string serversKey,
+        ServerSchema schema)
+    {
+        var outer = self.ValueAt(serversKey)?.Members ?? [];
+        if (schema.NestedServersKey is not { } nested)
+        {
+            return outer.Select(member => (new[] { serversKey, member.Key }, member)).ToArray();
+        }
+        var inner = self.NestedServerMap(serversKey, schema)?.Members ?? [];
+        return inner.Select(member => (new[] { serversKey, nested, member.Key }, member))
+            .Concat(outer
+                .Where(member => (member.Key != nested && member.Key != "timeout") || IsDirectEntry(member.Value))
+                .Select(member => (new[] { serversKey, member.Key }, member)))
+            .ToArray();
+    }
+
+    /// <summary>
+    /// The object a new server goes into: the format the file already uses. A file with
+    /// neither gets the flat map, which every OpenCode version reads.
+    /// </summary>
+    internal static string[] NewServerMapPath(this JsonDocument self, string serversKey, ServerSchema schema)
+    {
+        if (schema.NestedServersKey is not { } nested) return [serversKey];
+        var isNested = self.NestedServerMap(serversKey, schema) is not null
+            || (self.ValueAt(serversKey)?["timeout"] is { } timeout && !IsDirectEntry(timeout));
+        return isNested ? [serversKey, nested] : [serversKey];
+    }
+
+    /// <summary>
+    /// Where a server sits in this file, ending in the key it goes by, or null if it is
+    /// not there.
     /// </summary>
     /// <remarks>
     /// The matrix merges rows by identity, so a server called <c>GitHub</c> in one
@@ -159,14 +210,18 @@ public static class JsonEditor
     /// rather than resolved: clients read the last, and guessing is not a splice
     /// (§6.3).
     /// </remarks>
-    public static string? ServerKey(this JsonDocument self, string identity, string serversKey)
+    internal static string[]? ServerPath(
+        this JsonDocument self,
+        string identity,
+        string serversKey,
+        ServerSchema schema)
     {
-        string? found = null;
-        foreach (var key in self.ValueAt(serversKey)?.Keys ?? [])
+        string[]? found = null;
+        foreach (var (path, member) in self.ServerEntries(serversKey, schema))
         {
-            if (Model.Server.Identity(key) != identity) continue;
-            if (found is not null) throw new JsonEditException(JsonEditErrorKind.DuplicateKey, [serversKey, key]);
-            found = key;
+            if (Model.Server.Identity(member.Key) != identity) continue;
+            if (found is not null) throw new JsonEditException(JsonEditErrorKind.DuplicateKey, path);
+            found = path;
         }
         return found;
     }

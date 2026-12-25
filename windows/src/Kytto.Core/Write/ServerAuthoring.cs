@@ -326,11 +326,15 @@ public sealed class ServerAuthoring(
 
             // OpenCode keeps the arguments after the command in one array, so the
             // model's argument N is element N + 1.
-            var isArgv = SchemaOf(clientId).Shape == ServerSchema.EntryShape.OpenCode;
+            var schema = SchemaOf(clientId);
+            var isArgv = schema.Shape == ServerSchema.EntryShape.OpenCode;
             var prepared = source.Format == ConfigFormat.Json
                 ? writer.Prepare<JsonDocument>(path, clientId, pathDisplay, expecting,
                     document => document.ReplacingString(
-                        [source.ServersKey, NameOf(server, document, source.ServersKey), isArgv ? "command" : "args"],
+                        [
+                            .. document.ServerPath(server.Id, source.ServersKey, schema) ?? [source.ServersKey, server.Name],
+                            isArgv ? "command" : "args",
+                        ],
                         isArgv ? edit.Index + 1 : edit.Index,
                         edit.Expected,
                         edit.Replacement))
@@ -453,8 +457,8 @@ public sealed class ServerAuthoring(
             // The spelling this file uses, which need not be the row's.
             var prepared = source.Format == ConfigFormat.Json
                 ? writer.Prepare<JsonDocument>(path, clientId, pathDisplay, expecting,
-                    document => document.ServerKey(server.Id, source.ServersKey) is { } key
-                        ? document.RemovingMember(key, [source.ServersKey])
+                    document => document.ServerPath(server.Id, source.ServersKey, SchemaOf(clientId)) is { } entryPath
+                        ? document.RemovingMember(entryPath[^1], entryPath[..^1])
                         : document.SourceText)
                 : writer.Prepare<TomlDocument>(path, clientId, pathDisplay, expecting,
                     document => document.RemovingServer(
@@ -543,30 +547,33 @@ public sealed class ServerAuthoring(
     {
         // Already here: splice the draft into the definition the file has, under the
         // spelling it has (§6.3).
-        if (document.ServerKey(Server.Identity(oldName ?? draft.TrimmedName), serversKey) is { } key)
+        if (document.ServerPath(Server.Identity(oldName ?? draft.TrimmedName), serversKey, schema) is { } entryPath)
         {
+            var key = entryPath[^1];
+            var mapPath = entryPath[..^1];
             if (requireAbsent) throw NameTaken(draft);
             var text = document.SourceText;
             var name = key;
             if (oldName is not null)
             {
                 // Taken by another entry, not by this one under its old spelling.
-                if (document.ServerKey(Server.Identity(draft.TrimmedName), serversKey) is { } clash && clash != key)
+                if (document.ServerPath(Server.Identity(draft.TrimmedName), serversKey, schema) is { } clash
+                    && !clash.SequenceEqual(entryPath, StringComparer.Ordinal))
                 {
                     throw NameTaken(draft);
                 }
                 // A rename is the key and nothing else.
-                var member = JsonEditor.SoleMember(key, document.ValueAt(serversKey)?.Members ?? [], [serversKey])
-                    ?? throw new JsonEditException(JsonEditErrorKind.PathNotFound, [serversKey, key]);
+                var member = JsonEditor.SoleMember(key, document.ValueAt(mapPath)?.Members ?? [], mapPath)
+                    ?? throw new JsonEditException(JsonEditErrorKind.PathNotFound, entryPath);
                 text = document.Replacing(member.KeySpan, JsonText.String(draft.TrimmedName));
                 name = draft.TrimmedName;
                 // Tool switches that name the server move with it.
                 if (toolSwitch is ToolSwitch.PrefixedToolMap toolMap)
                 {
-                    text = ToolSwitches.RenamingMapRules(text, toolMap.Key, serversKey, key, draft.TrimmedName);
+                    text = ToolSwitches.RenamingMapRules(text, toolMap.Key, serversKey, schema, key, draft.TrimmedName);
                 }
             }
-            return draft.SplicingJson(text, [serversKey, name], schema);
+            return draft.SplicingJson(text, [.. mapPath, name], schema);
         }
 
         // New to this file: the definition has to be rendered.
@@ -575,7 +582,8 @@ public sealed class ServerAuthoring(
         // Indent to match the siblings this will sit beside, or the map itself when
         // it is the first entry.
         var unit = IndentStyle.Detect(current.SourceText).Text;
-        var map = current.ValueAt(serversKey);
+        var newMapPath = current.NewServerMapPath(serversKey, schema);
+        var map = current.ValueAt(newMapPath);
         string baseIndent;
         if (map?.Members?.FirstOrDefault() is { } first)
         {
@@ -592,7 +600,7 @@ public sealed class ServerAuthoring(
 
         return current.SettingMember(
             draft.TrimmedName,
-            [serversKey],
+            newMapPath,
             draft.Definition(
                 baseIndent,
                 unit,
@@ -733,10 +741,6 @@ public sealed class ServerAuthoring(
     /// </remarks>
     private static string NameOf(Server server, TomlDocument document, string key) =>
         document.ServerName(server.Id, key) ?? server.Name;
-
-    /// <summary>The same, for a JSON server map.</summary>
-    private static string NameOf(Server server, JsonDocument document, string key) =>
-        document.ServerKey(server.Id, key) ?? server.Name;
 
     /// <summary>
     /// Whether this client's copy of <paramref name="server"/> is one Kytto is

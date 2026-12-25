@@ -61,9 +61,14 @@ public struct MCPLibraryScanner: Sendable {
     public static let maxFileBytes = 1_048_576
 
     private let root: URL
+    private let configured: [String: Server]
 
-    public init(root: URL) {
+    /// - Parameter configuredServers: what the clients already have, so a
+    ///   candidate can say where it is set up rather than only whose folder its
+    ///   file sits in.
+    public init(root: URL, configuredServers: [Server] = []) {
         self.root = root.standardizedFileURL
+        configured = Dictionary(configuredServers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     public func scan() -> MCPLibraryScanResult {
@@ -125,8 +130,8 @@ public struct MCPLibraryScanner: Sendable {
             }
 
             if fileName == "package.json" {
-                if let candidate = scanNodeEntryPoint(url: url, relativePath: relative),
-                   seen.insert("\(candidate.name)|\(candidate.sourcePath)").inserted {
+                for candidate in scanNodeEntryPoints(url: url, relativePath: relative)
+                where seen.insert("\(candidate.name)|\(candidate.sourcePath)").inserted {
                     candidates.append(candidate)
                 }
             }
@@ -141,7 +146,7 @@ public struct MCPLibraryScanner: Sendable {
                     // its own (Claude Desktop uses `/`), so a relative path
                     // would name a file that is not there.
                     args: [url.path],
-                    detected: detectedClients(for: url),
+                    detected: detectedClients(for: url, name: url.deletingPathExtension().lastPathComponent),
                     warning: "This is an entry-point suggestion. Kytto did not execute it or verify that it speaks MCP."
                 )
                 if seen.insert("\(candidate.name)|\(candidate.sourcePath)").inserted { candidates.append(candidate) }
@@ -184,7 +189,7 @@ public struct MCPLibraryScanner: Sendable {
                 location: relativePath,
                 sourcePath: url.path,
                 draft: draft,
-                detectedClientIDs: detectedClients(for: url),
+                detectedClientIDs: detectedClients(for: url, name: member.key),
                 warnings: []
             )
         }
@@ -213,33 +218,58 @@ public struct MCPLibraryScanner: Sendable {
                 location: relativePath,
                 sourcePath: url.path,
                 draft: draft,
-                detectedClientIDs: detectedClients(for: url),
+                detectedClientIDs: detectedClients(for: url, name: name),
                 warnings: []
             )
         }
     }
 
-    private func scanNodeEntryPoint(url: URL, relativePath: String) -> MCPLibraryCandidate? {
+    /// A package can offer several commands, and each is a separate suggestion.
+    /// `bin` comes first: it is what the package means to be run, while `main`
+    /// is what other code imports.
+    private func scanNodeEntryPoints(url: URL, relativePath: String) -> [MCPLibraryCandidate] {
         guard let data = try? Data(contentsOf: url),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return nil }
-        let entry: String?
-        if let main = object["main"] as? String { entry = main }
-        else if let bin = object["bin"] as? String { entry = bin }
-        else if let bins = object["bin"] as? [String: Any], let first = bins.values.first as? String { entry = first }
-        else { entry = nil }
-        guard let entry, !entry.isEmpty else { return nil }
-        let name = (object["name"] as? String)?.split(separator: "/").last.map(String.init)
+        else { return [] }
+        let package = (object["name"] as? String)?.split(separator: "/").last.map(String.init)
             ?? url.deletingLastPathComponent().lastPathComponent
-        return entryPointCandidate(
-            name: name,
-            sourcePath: url.path,
-            relativePath: relativePath,
-            command: "node",
-            args: [url.deletingLastPathComponent().appending(path: entry).standardizedFileURL.path],
-            detected: detectedClients(for: url),
-            warning: "This is a package entry-point suggestion. Kytto did not execute it or verify that it speaks MCP."
-        )
+        var entries: [(name: String, path: String)] = []
+        if let bin = object["bin"] as? String {
+            entries = [(package, bin)]
+        } else if let bins = object["bin"] as? [String: Any] {
+            entries = bins.compactMap { key, value in (value as? String).map { (key, $0) } }
+                .sorted { $0.name < $1.name }
+            if entries.count == 1 { entries[0].name = package }
+        }
+        entries.removeAll { $0.path.isEmpty }
+        if entries.isEmpty, let main = object["main"] as? String, !main.isEmpty { entries = [(package, main)] }
+
+        return entries.prefix(8).compactMap { entry in
+            guard let path = pathInsideRoot(entry.path, relativeTo: url.deletingLastPathComponent()) else { return nil }
+            return entryPointCandidate(
+                name: entry.name,
+                sourcePath: url.path,
+                relativePath: relativePath,
+                command: "node",
+                args: [path],
+                detected: detectedClients(for: url, name: entry.name),
+                warning: "This is a package entry-point suggestion. Kytto did not execute it or verify that it speaks MCP."
+            )
+        }
+    }
+
+    /// The entry point's full path, or nil when it leaves the chosen folder.
+    private func pathInsideRoot(_ path: String, relativeTo directory: URL) -> String? {
+        guard !path.hasPrefix("/") else { return nil }
+        // Counted in levels rather than compared as text: the enumerator can
+        // spell the same folder `/private/var/…` where the root says `/var/…`.
+        var level = directory.resolvingSymlinksInPath().pathComponents.count
+            - root.resolvingSymlinksInPath().pathComponents.count
+        for component in path.split(separator: "/") where component != "." {
+            level += component == ".." ? -1 : 1
+            if level < 0 { return nil }
+        }
+        return directory.appending(path: path).standardizedFileURL.path
     }
 
     private func entryPointCandidate(
@@ -261,7 +291,10 @@ public struct MCPLibraryScanner: Sendable {
         )
     }
 
-    private func detectedClients(for url: URL) -> [ClientID] {
+    private func detectedClients(for url: URL, name: String) -> [ClientID] {
+        if let known = configured[Server.identity(for: name)] {
+            return ClientID.allCases.filter { known.enabledIn[$0] ?? .absent != .absent }
+        }
         let path = url.path
         var result: [ClientID] = []
         if path.contains("/.cursor/") { result.append(.cursor) }

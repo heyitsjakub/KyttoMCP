@@ -115,7 +115,7 @@ is the substance of the matrix (`EnablementStrategy`):
 | Cursor, VS Code | JSON | presence only |
 | Codex | **TOML** | `enabled = false` on the server's own table |
 | Antigravity, Devin Desktop | JSON | `"disabled": true` on the entry |
-| OpenCode | JSON, own entry shape (`ServerSchema.openCode`) | `"enabled": false` on the entry |
+| OpenCode | JSON, own entry shape (`ServerSchema.openCode`) | `"enabled": false` on the entry; `"disabled": true` under v2's `mcp.servers` |
 
 "Presence only" means switching off has to remove the definition — which is only
 acceptable because `ParkStore` keeps the exact bytes first and restores them

@@ -652,10 +652,63 @@ public struct Discovery: Sendable {
 
         // Only the top-level servers key. For Claude Code that deliberately skips
         // `projects.<path>.mcpServers`, which is project scope and out of v1 (§4).
-        guard let map = document.root[serversKey], let members = map.members else { return outcome }
+        guard (document.root.members ?? []).filter({ $0.key == serversKey }).count <= 1 else {
+            outcome.diagnostics.append(
+                Diagnostic(
+                    severity: .error,
+                    clientID: descriptor.id,
+                    pathDisplay: file.displayString(),
+                    message: "Skipped servers: the top-level \"\(serversKey)\" key appears more than once, so the effective configuration is ambiguous."
+                )
+            )
+            return outcome
+        }
+        guard document.root[serversKey]?.members != nil else { return outcome }
+        let schema = descriptor.serverSchema
+        let nested: JSONNode?
+        let entries: [(path: [String], member: JSONMember)]
+        do {
+            nested = try document.nestedServerMap(under: serversKey, schema: schema)
+            entries = try document.serverEntries(under: serversKey, schema: schema)
+        } catch {
+            outcome.diagnostics.append(
+                Diagnostic(
+                    severity: .error,
+                    clientID: descriptor.id,
+                    pathDisplay: file.displayString(),
+                    message: "Skipped servers: \(error.localizedDescription)"
+                )
+            )
+            return outcome
+        }
+        if let nested, nested["type"] == nil, nested["enabled"]?.boolValue != nil {
+            // Written by Kytto 1.0.9.7 and earlier, which took the map for a server.
+            outcome.diagnostics.append(
+                Diagnostic(
+                    severity: .warning,
+                    clientID: descriptor.id,
+                    pathDisplay: file.displayString(),
+                    message: "\(descriptor.displayName) ignores every server in \(serversKey).servers because the map itself contains \"enabled\". Remove that line to load them again."
+                )
+            )
+        }
         let permissionDeny = permissionDenyRules(for: descriptor.toolSwitch)
+        let nestedNames = Set(nested?.keys ?? [])
 
-        for member in members {
+        for (path, member) in entries {
+            if nested != nil, path.count == 2, nestedNames.contains(member.key) {
+                outcome.diagnostics.append(
+                    Diagnostic(
+                        severity: .warning,
+                        clientID: descriptor.id,
+                        pathDisplay: file.displayString(),
+                        message: "\"\(member.key)\" is defined twice. \(descriptor.displayName) uses the one in \(serversKey).servers; Kytto will not edit either until one is removed."
+                    )
+                )
+                continue
+            }
+            // Already explained above, and not an entry.
+            if path.count > 2, member.key == "enabled", member.value.boolValue != nil { continue }
             guard member.value.members != nil else {
                 outcome.diagnostics.append(
                     Diagnostic(
@@ -686,7 +739,7 @@ public struct Discovery: Sendable {
             if let toolFilter, !toolFilter.isEmpty { server.toolFilters[descriptor.id] = toolFilter }
             // A flag on the entry itself (Antigravity's `disabled`, OpenCode's
             // `enabled`); absent means on, as it does for Codex.
-            let flagSaysOff = enablement.inlineFlag.map { flag in
+            let flagSaysOff = enablement.inlineFlag.map { schema.inlineFlag(at: path, default: $0) }.map { flag in
                 member.value[flag.key]?.boolValue.map { $0 != flag.onValue } ?? false
             } ?? false
             outcome.servers.append(

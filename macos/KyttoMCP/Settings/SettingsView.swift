@@ -131,13 +131,17 @@ struct SettingsView: View {
                 ForEach(model.current().clients.filter { !$0.isReadOnly }, id: \.id) { client in
                     LabeledContent(client.displayName) {
                         VStack(alignment: .leading, spacing: 4) {
-                            TextField(
-                                client.configPathDisplay,
-                                text: pathBinding(for: client.id),
-                                prompt: Text(client.configPathDisplay)
-                            )
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(.body, design: .monospaced))
+                            HStack {
+                                TextField(
+                                    client.configPathDisplay,
+                                    text: pathBinding(for: client.id),
+                                    prompt: Text(client.configPathDisplay)
+                                )
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(.body, design: .monospaced))
+                                Button("Browse…") { chooseConfigPath(for: client.id, named: client.displayName) }
+                                    .accessibilityLabel("Browse for the \(client.displayName) configuration")
+                            }
                             if !client.isInstalled {
                                 Text("Not installed")
                                     .font(.caption)
@@ -261,8 +265,20 @@ struct SettingsView: View {
             FileManager.default.fileExists(atPath: URL(filePath: folder.path).appending(path: file.rawValue).path)
         }
         return found.isEmpty
-            ? "No MCP files here yet. Kytto looks again each time its window becomes active."
+            ? "No MCP files here yet. Kytto watches for them, so one added later appears on its own."
             : "Reading " + found.map(\.rawValue).joined(separator: ", ") + "."
+    }
+
+    private func chooseConfigPath(for client: ClientID, named name: String) {
+        let panel = NSOpenPanel()
+        panel.title = "Where does \(name) keep its configuration?"
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        // Most of these files sit in dot folders.
+        panel.showsHiddenFiles = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        settings.clientPathOverrides[client.rawValue] = url.standardizedFileURL.path
     }
 
     private func chooseProjectFolder() {

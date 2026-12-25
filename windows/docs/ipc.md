@@ -217,6 +217,7 @@ followed by the user's dynamic read-only custom sources. A custom source id is
 | `scopeLabel` | Optional display label for a profile or workspace; otherwise null |
 | `toolBudget` | `{ toolCount, maskedToolCount, unmeasuredServerIDs, limit, state, pastLimitSummary }` — see below |
 | `toolSwitchSummary` | One sentence on what switching a single tool off writes in this client, or null when only Gateway mode can hide its tools (§7.11) |
+| `supportsGateway` | Whether Gateway mode can write this client's entries. The page offers “Use Gateway…” unless this is `false` |
 
 `toolBudget` counts the tools this client hands its model: every server
 `enabled` in it with a passing health check contributes its measured

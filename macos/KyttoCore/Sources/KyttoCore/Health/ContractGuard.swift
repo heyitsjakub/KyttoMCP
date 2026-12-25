@@ -322,11 +322,13 @@ public enum ContractGuard {
         var omitted = false
         var visited = 0
         func visit(_ lhs: Any?, _ rhs: Any?, _ path: String, _ depth: Int) {
-            visited += 1
-            if result.count >= 40 || visited > 500 { omitted = true; return }
             let leftBytes = lhs.flatMap { try? JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys, .fragmentsAllowed]) }
             let rightBytes = rhs.flatMap { try? JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys, .fragmentsAllowed]) }
+            // Equal subtrees cost nothing against the budgets: hundreds of
+            // unchanged properties must not hide the one that changed.
             guard leftBytes != rightBytes else { return }
+            visited += 1
+            if result.count >= 40 || visited > 500 { omitted = true; return }
             if depth < 12, let left = lhs as? [String: Any], let right = rhs as? [String: Any] {
                 for key in Set(left.keys).union(right.keys).sorted() {
                     if key.utf8.count > 256 || path.utf8.count > 1_024 {

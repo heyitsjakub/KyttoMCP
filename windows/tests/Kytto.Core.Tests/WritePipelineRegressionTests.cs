@@ -411,7 +411,7 @@ public sealed class WritePipelineRegressionTests
             document.SettingMember("a", ["mcpServers"], "{}"));
         Assert.Equal(JsonEditErrorKind.DuplicateKey, error.Kind);
         Assert.Throws<JsonEditException>(() => document.RemovingMember("a", ["mcpServers"]));
-        Assert.Throws<JsonEditException>(() => document.ServerKey("a", "mcpServers"));
+        Assert.Throws<JsonEditException>(() => document.ServerPath("a", "mcpServers", ServerSchema.Standard));
         Assert.Contains("more than once", error.Message, StringComparison.Ordinal);
     }
 
@@ -421,7 +421,7 @@ public sealed class WritePipelineRegressionTests
         var document = JsonDocument.Parse("""{"mcpServers":{"GitHub":{},"github":{}}}""");
         Assert.Equal(
             JsonEditErrorKind.DuplicateKey,
-            Assert.Throws<JsonEditException>(() => document.ServerKey("github", "mcpServers")).Kind);
+            Assert.Throws<JsonEditException>(() => document.ServerPath("github", "mcpServers", ServerSchema.Standard)).Kind);
 
         var toml = TomlDocument.Parse("""
             [mcp_servers.GitHub]

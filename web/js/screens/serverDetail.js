@@ -9,6 +9,7 @@ import { isRepositoryOnly, serverIsReadOnly, toolKey } from '../state.js';
 import { contractFieldDetails } from './contractDetails.js';
 import { remoteAuthControls, remoteNotCheckedText } from './remoteAuth.js';
 import { pendingContractEvidence, PENDING_REVIEW_HINT } from './portableSetup.js';
+import { CHECK_SCOPE_NOTE } from './serverRow.js';
 
 const CLIENT_STATE_LABEL = {
   enabled: 'Enabled',
@@ -417,7 +418,7 @@ function healthSection(state, server) {
   }
 
   const pairs = [
-    ['Status', statusLabel(health), `status-${health.status}`],
+    ['Last check', statusLabel(health), `status-${health.status}`],
     ['Checked', new Date(health.checkedAt * 1000).toLocaleString()],
   ];
   if (health.toolCount != null) pairs.push(['Tools', String(health.toolCount)]);
@@ -438,6 +439,7 @@ function healthSection(state, server) {
   if (health.environmentSource) pairs.push(['Environment', health.environmentSource]);
   pairs.push(['Took', `${health.durationSeconds.toFixed(1)}s`]);
   section.append(definitionList(pairs));
+  section.append(el('p', 'field-hint check-scope', CHECK_SCOPE_NOTE));
 
   if (server.tokenWeight) {
     section.append(el('p', 'field-hint', weightMethodNote(server.tokenWeight)));
@@ -703,6 +705,8 @@ function statusLabel(health) {
       return 'Failed';
     case 'needsAuthorization':
       return 'Waiting for authorization';
+    case 'unsupported':
+      return 'Check unavailable';
     default:
       return 'Not checked';
   }
@@ -734,6 +738,24 @@ function environmentSection(server) {
   return section;
 }
 
+/// Both backends send identifiers; a person reads words. An identifier this list
+/// does not know is shown as it came.
+const PROVENANCE_LABEL = {
+  npm: 'npm package',
+  python: 'Python package',
+  localPackage: 'Local package',
+  localExecutable: 'Local executable',
+  remote: 'Remote server',
+  unknown: 'Unknown',
+  identified: 'Identified',
+  inferred: 'Inferred',
+  unchecked: 'Not checked',
+  healthy: 'Healthy',
+  unhealthy: 'Unhealthy',
+  unknownSource: 'Unknown source',
+  staleButResponsive: 'Outdated, but responding',
+};
+
 function provenanceSection(state, server) {
   const provenance = server.provenance;
   if (!provenance) return null;
@@ -756,9 +778,9 @@ function provenanceSection(state, server) {
   section.append(heading);
 
   const pairs = [
-    ['Source', provenance.sourceKind],
-    ['Confidence', provenance.confidence],
-    ['Maintenance', provenance.maintenanceState],
+    ['Source', PROVENANCE_LABEL[provenance.sourceKind] ?? provenance.sourceKind],
+    ['Confidence', PROVENANCE_LABEL[provenance.confidence] ?? provenance.confidence],
+    ['Maintenance', PROVENANCE_LABEL[provenance.maintenanceState] ?? provenance.maintenanceState],
   ];
   if (provenance.packageName) pairs.push(['Package', provenance.packageName, 'mono selectable']);
   if (provenance.sourceURL) pairs.push(['Source URL', provenance.sourceURL, 'mono selectable']);
@@ -844,6 +866,7 @@ function clientsSection(state, server) {
       value === 'enabled' &&
       server.transport === 'stdio' &&
       !server.isBundled &&
+      client.supportsGateway !== false &&
       state.app?.capabilities?.includes('gateway.stdio')
     ) {
       action.append(

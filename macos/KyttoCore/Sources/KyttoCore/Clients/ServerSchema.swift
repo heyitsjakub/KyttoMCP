@@ -29,6 +29,10 @@ public struct ServerSchema: Equatable, Sendable {
     public let statesDefaultTransport: Bool
     /// Whether the client still accepts the legacy HTTP+SSE transport.
     public let acceptsSSE: Bool
+    /// The key inside the server map that can itself hold servers. OpenCode
+    /// v2 moved them from `mcp.<name>` to `mcp.servers.<name>` and still reads
+    /// both, in one file if need be.
+    public var nestedServersKey: String? = nil
 
     /// Claude Desktop, Claude Code, Cursor and VS Code.
     public static let standard = ServerSchema(
@@ -50,7 +54,7 @@ public struct ServerSchema: Equatable, Sendable {
     /// https://opencode.ai/docs/mcp-servers/
     public static let openCode = ServerSchema(
         shape: .openCode, remoteURLKey: "url", transportKey: "type",
-        statesDefaultTransport: true, acceptsSSE: true
+        statesDefaultTransport: true, acceptsSSE: true, nestedServersKey: "servers"
     )
 
     /// Every key a remote endpoint is read under, the written one first.
@@ -70,6 +74,13 @@ public struct ServerSchema: Equatable, Sendable {
     /// defaults: a server switched off in Antigravity must not arrive switched
     /// off in Devin Desktop while the matrix says on.
     static let clientStateKeys = ["disabled", "enabled", "disabledTools", "enabledTools"]
+
+    /// The on/off flag for the entry at `path`. OpenCode's v2 entries, one
+    /// level deeper, state `disabled` where its v1 entries state `enabled`.
+    func inlineFlag(at path: [String], default flag: (key: String, onValue: Bool)) -> (key: String, onValue: Bool) {
+        guard nestedServersKey != nil, path.count > 2 else { return flag }
+        return (key: "disabled", onValue: false)
+    }
 
     // MARK: - Reading
 

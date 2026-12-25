@@ -210,9 +210,8 @@ public sealed class SecretsService(
 
         foreach (var group in byClient)
         {
-            var source = _descriptors
-                .FirstOrDefault(descriptor => descriptor.Id == group.Key)?.EditableServerMap;
-            if (source is null) continue;
+            var descriptor = _descriptors.FirstOrDefault(candidate => candidate.Id == group.Key);
+            if (descriptor?.EditableServerMap is not { } source) continue;
 
             var usages = group.ToArray();
             var path = _resolver.ResolveServerMap(source.File, group.Key);
@@ -229,14 +228,14 @@ public sealed class SecretsService(
                         {
                             var current = JsonDocument.Parse(text);
                             // The spelling this file uses, which need not be the row's.
-                            if (current.ServerKey(usage.ServerID, source.ServersKey) is not { } name)
+                            if (current.ServerPath(usage.ServerID, source.ServersKey, descriptor.ServerSchema) is not { } entryPath)
                             {
                                 parkedUsages.Add(usage);
                                 continue;
                             }
                             text = ReplacingEnvironmentValue(
-                                current, [source.ServersKey, name], record.Key, newValue,
-                                _descriptors.First(descriptor => descriptor.Id == group.Key).ServerSchema.EnvironmentKey);
+                                current, entryPath, record.Key, newValue,
+                                descriptor.ServerSchema.EnvironmentKey);
                             actuallyUpdated.Add(usage);
                         }
                         return text;

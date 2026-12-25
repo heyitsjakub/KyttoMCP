@@ -352,7 +352,7 @@ public sealed class ToggleService(
     private static string JsonLiteral(Server server, string serversKey, JsonDocument document, ServerSchema schema)
     {
         var unit = IndentStyle.Detect(document.SourceText).Text;
-        var map = document.ValueAt(serversKey);
+        var map = document.ValueAt(document.NewServerMapPath(serversKey, schema));
         string baseIndent;
         if (map?.Members?.FirstOrDefault() is { } first)
         {
@@ -471,17 +471,18 @@ public sealed class ToggleService(
         Server server,
         ClientId clientId,
         ConfigSource.ServerMap source,
-        (string Key, bool OnValue) flag)
+        (string Key, bool OnValue) defaultFlag)
     {
         var path = _resolver.ResolveServerMap(source.File, clientId);
         var display = _resolver.DisplayServerMap(source.File, clientId);
         var serversKey = source.ServersKey;
+        var schema = SchemaOfClient(clientId);
 
         var receipt = writer.Edit<JsonDocument>(
             path, clientId, display, ledger.DigestFor(path),
             document =>
             {
-                if (document.ServerKey(server.Id, serversKey) is not { } key)
+                if (document.ServerPath(server.Id, serversKey, schema) is not { } entryPath)
                 {
                     if (server.EnabledIn.GetValueOrDefault(clientId, Enablement.Absent) != Enablement.Absent)
                     {
@@ -492,13 +493,13 @@ public sealed class ToggleService(
                     var arriving = ArrivingFor(server, clientId);
                     return document.SettingMember(
                         server.Name,
-                        [serversKey],
+                        document.NewServerMapPath(serversKey, schema),
                         Literal(arriving, server, serversKey, document, clientId));
                 }
 
                 // Absent means on. A server already in the state asked for is not
                 // written at all, so a no-op click costs no backup slot.
-                string[] entryPath = [serversKey, key];
+                var flag = schema.FlagAt(entryPath, defaultFlag);
                 var entry = document.ValueAt(entryPath);
                 if (entry?.Members is not { } members)
                 {
@@ -635,9 +636,10 @@ public sealed class ToggleService(
         try
         {
             if (File.Exists(path) &&
-                JsonDocument.ParseFile(path).ServerKey(server.Id, source.ServersKey) is { } key)
+                JsonDocument.ParseFile(path)
+                    .ServerPath(server.Id, source.ServersKey, SchemaOfClient(clientId)) is { } entryPath)
             {
-                return key;
+                return entryPath[^1];
             }
         }
         catch (Exception error) when (error is JsonParseException or JsonEditException or IOException or
@@ -670,13 +672,14 @@ public sealed class ToggleService(
                 // Discovery said this client does not have it. If the file
                 // disagrees, the file wins: overwriting a definition someone may
                 // have edited by hand is not what a click on an empty cell asked for.
-                if (document.ServerKey(server.Id, serversKey) is not null)
+                var schema = SchemaOfClient(clientId);
+                if (document.ServerPath(server.Id, serversKey, schema) is not null)
                 {
                     return document.SourceText;
                 }
                 return document.SettingMember(
                     server.Name,
-                    [serversKey],
+                    document.NewServerMapPath(serversKey, schema),
                     Literal(arriving, server, serversKey, document, clientId));
             });
     }
@@ -741,33 +744,34 @@ public sealed class ToggleService(
                 {
                     // The spelling this file uses, which need not be the row's: the
                     // matrix merges `GitHub` and `github` into one row.
-                    var key = document.ServerKey(server.Id, serversKey);
+                    var schema = SchemaOfClient(clientId);
+                    var entryPath = document.ServerPath(server.Id, serversKey, schema);
 
                     if (arriving is not null)
                     {
                         // Already defined here — put back by hand, or edited in
                         // place. The file wins; restoring held bytes over it would
                         // undo whatever is there now.
-                        if (key is not null) return document.SourceText;
+                        if (entryPath is not null) return document.SourceText;
                         restored = true;
                         // Back under the spelling it was held under, which is this
                         // file's own — not the merged row's, which may come from
                         // another client.
                         return document.SettingMember(
                             previousParked?.ServerName ?? server.Name,
-                            [serversKey],
+                            document.NewServerMapPath(serversKey, schema),
                             Literal(arriving, server, serversKey, document, clientId));
                     }
 
-                    if (key is null || document.ValueAt(serversKey)?.Member(key) is not { } member)
+                    if (entryPath is null || document.ValueAt(entryPath) is not { } value)
                     {
                         return document.SourceText;
                     }
                     // Park the exact bytes before they go, so a crash cannot leave
                     // the definition removed without a restorable copy.
-                    parkStore.Park(clientId, key, document.Slice(member.Value.Span));
+                    parkStore.Park(clientId, entryPath[^1], document.Slice(value.Span));
                     parked = true;
-                    return document.RemovingMember(key, [serversKey]);
+                    return document.RemovingMember(entryPath[^1], entryPath[..^1]);
                 });
         }
         catch

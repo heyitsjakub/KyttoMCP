@@ -9,6 +9,58 @@ without a backup.
 
 ## [Unreleased]
 
+## [1.1] — 2026-12-25
+
+Released for macOS and Windows on 2026-12-25.
+
+**Download**
+
+| Platform | File | Size | SHA-256 |
+|---|---|---:|---|
+| macOS (universal) | `KyttoMCP-1.1.dmg` | 6.6 MB | `4f353a82bd37ab9747bcc1916526bd1b74261061bc2e55ae9905d8888447cc1e` |
+| Windows x64 | `Kytto-Setup-win-x64-1.1.exe` | 78.7 MB | `d63515f196b2dca111180c2407e3ff75598b83188167d38e43c9bc6175b507ef` |
+
+### Both platforms
+
+- The matrix shows what your configuration says apart from how the last check
+  went: “Configured” or “Disabled” beside “Last check passed · 14:05”. On a
+  client's page the first label is about that client. The check's tooltip and the
+  server details say that Kytto runs the check itself, so a pass does not confirm
+  that a client session has loaded the server.
+- The count above the matrix says “enabled” instead of “active”, and a check that
+  could not run reads “Check unavailable” in server details, not “Not checked”.
+- A message about something you did in an open window, such as a failed action,
+  now appears in that window. It used to be drawn on the blurred page behind it.
+- Server details: provenance is written in words (“Local executable”, not
+  “localExecutable”), “Not configured” stays on one line, and the buttons in the
+  client list no longer touch.
+- The server list on a client's page and the Backups list no longer have a lighter
+  band behind one column.
+- “Use Gateway…” is no longer offered for OpenCode, where it could only fail.
+- OpenCode v2 configurations are read and edited correctly. Kytto looked for
+  servers directly under `mcp`, so a file that keeps them under `mcp.servers`
+  showed entries called `servers` and `timeout` instead. Switching off
+  `servers` wrote `"enabled": false` into the server map, which makes OpenCode v2
+  ignore every server in it. Kytto now reads both formats, also mixed in one
+  file, and edits each server in the format it has. If that line is still in
+  your file, Kytto names it so you can remove it.
+
+### macOS
+
+- Clients that are not installed show their initials. They all shared one “?”
+  icon, so their columns in the matrix could not be told apart.
+- The Skills inventory says why a skill overlaps another one: the same name with
+  different content, the same name, or identical content under another name.
+- MCP Library says which clients already have a server of that name, suggests each
+  command a package offers instead of one, and never suggests a file outside the
+  folder you chose.
+- Settings → Clients has a “Browse…” button beside each configuration path.
+- A configuration that contains its server map twice is reported and left alone.
+  Clients read the last copy, but Kytto showed the first and could add a server to
+  it, where the client would never see it.
+- Contract Guard no longer reports “Additional changes omitted” for a large schema
+  in which only a few fields changed.
+
 ## [1.0.9.7] — 2026-12-06
 
 Released for macOS and Windows on 2026-12-06.

@@ -253,9 +253,10 @@ public final class PortableSetupService: @unchecked Sendable {
                     guard parkStore.parked(clientID: clientID, serverName: copy.name) == nil else {
                         throw PortableSetupError.conflict("\(copy.name) in \(clientID.rawValue) (parked)")
                     }
+                    let schema = descriptors.first { $0.id == clientID }?.serverSchema ?? .standard
                     let exists: Bool
                     switch source.format {
-                    case .json: exists = try JSONDocument.parse(text).serverKey(for: id, under: source.serversKey) != nil
+                    case .json: exists = try JSONDocument.parse(text).serverPath(for: id, under: source.serversKey, schema: schema) != nil
                     case .toml: exists = try TOMLDocument.parse(text).serverName(for: id, under: source.serversKey) != nil
                     }
                     let elsewhere = existing.contains { $0.id == id && ($0.enabledIn[clientID] ?? .absent) != .absent }
@@ -268,21 +269,24 @@ public final class PortableSetupService: @unchecked Sendable {
                     )
                     guard draft.validate().isEmpty else { throw PortableSetupError.invalid("invalid definition for \(copy.name)") }
                     let enabled = enableImportedServers && copy.wasEnabled
-                    let schema = descriptors.first { $0.id == clientID }?.serverSchema ?? .standard
+                    let mapPath = source.format == .json
+                        ? try JSONDocument.parse(text).newServerMapPath(under: source.serversKey, schema: schema)
+                        : [source.serversKey]
                     if source.format == .json, copy.transport == .sse, !schema.acceptsSSE {
                         let clientName = descriptors.first { $0.id == clientID }?.displayName ?? clientID.rawValue
                         throw PortableSetupError.invalid("\(copy.name) uses the legacy HTTP+SSE transport, which \(clientName) does not accept")
                     }
                     let definition = try Self.render(
                         copy, draft: draft, resolve: resolve, format: source.format, key: source.serversKey,
-                        enabled: enabled, schema: schema, flag: source.enablement.inlineFlag
+                        enabled: enabled, schema: schema,
+                        flag: source.enablement.inlineFlag.map { schema.inlineFlag(at: mapPath + [copy.name], default: $0) }
                     )
                     switch source.enablement {
                     case .presence where !enabled:
                         parks.append(ParkEdit(clientID: clientID, name: copy.name, text: definition))
                     case .presence, .inlineFlag, .inlineDisabledFlag, .denyList:
                         switch source.format {
-                        case .json: text = try JSONDocument.parse(text).settingMember(copy.name, at: [source.serversKey], to: definition)
+                        case .json: text = try JSONDocument.parse(text).settingMember(copy.name, at: mapPath, to: definition)
                         case .toml: text = try TOMLDocument.parse(text).settingServer(copy.name, under: source.serversKey, to: definition)
                         }
                         if case .denyList = source.enablement, !enabled { denied.append(copy.name) }

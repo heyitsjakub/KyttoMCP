@@ -68,11 +68,13 @@ public struct ProjectDefinitionCopy: Sendable {
                 switch map.format {
                 case .json:
                     let doc = try JSONDocument.parse(text)
+                    let nested = try doc.nestedServerMap(under: map.serversKey, schema: descriptor.serverSchema)
                     if doc.root.members == nil || (doc.root[map.serversKey] != nil && doc.root[map.serversKey]?.members == nil)
-                        || (doc.root.members ?? []).filter({ $0.key == map.serversKey }).count > 1 {
+                        || (doc.root.members ?? []).filter({ $0.key == map.serversKey }).count > 1
+                        || nested.map({ $0.members == nil }) ?? false {
                         blockers.append("The destination server map is invalid or ambiguous.")
                     }
-                    if try doc.serverKey(for: server.id, under: map.serversKey) != nil { nameTaken = true }
+                    if try doc.serverPath(for: server.id, under: map.serversKey, schema: descriptor.serverSchema) != nil { nameTaken = true }
                 case .toml:
                     if try TOMLDocument.parse(text).serverName(for: server.id, under: map.serversKey) != nil { nameTaken = true }
                 }

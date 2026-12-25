@@ -19,14 +19,14 @@ public sealed partial class PortableSetupService
         ServerDraft draft,
         Func<PortableValue, string> resolve,
         JsonDocument document,
-        string serversKey,
+        string[] mapPath,
         ServerSchema? schema = null,
         bool enabled = true,
         (string Key, bool OnValue)? flag = null)
     {
         // Indented to sit beside the entries the map already has, or as the first.
         var unit = IndentStyle.Detect(document.SourceText).Text;
-        var map = document.ValueAt(serversKey);
+        var map = document.ValueAt(mapPath);
         string baseIndent;
         if (map?.Members?.FirstOrDefault() is { } first)
         {
@@ -69,15 +69,18 @@ public sealed partial class PortableSetupService
         ServerDraft draft,
         Func<PortableValue, string> resolve,
         string serversKey,
-        ServerSchema? schema = null,
+        ServerSchema schema,
         bool enabled = true,
         (string Key, bool OnValue)? flag = null)
     {
         var document = JsonDocument.Parse(text);
+        var mapPath = document.NewServerMapPath(serversKey, schema);
+        (string Key, bool OnValue)? ownFlag =
+            flag is { } given ? schema.FlagAt([.. mapPath, copy.Name], given) : null;
         return document.SettingMember(
             copy.Name,
-            [serversKey],
-            RenderJson(copy, draft, resolve, document, serversKey, schema, enabled, flag));
+            mapPath,
+            RenderJson(copy, draft, resolve, document, mapPath, schema, enabled, ownFlag));
     }
 
     private static string InsertToml(

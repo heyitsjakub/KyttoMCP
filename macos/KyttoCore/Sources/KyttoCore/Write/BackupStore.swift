@@ -225,7 +225,7 @@ public struct BackupStore: Sendable {
         switch source.format {
         case .json:
             guard let document = try? JSONDocument.parse(text) else { return nil }
-            return document.value(at: [source.serversKey])?.keys ?? []
+            return try? document.serverEntries(under: source.serversKey, schema: descriptor.serverSchema).map(\.member.key)
         case .toml:
             guard let document = try? TOMLDocument.parse(text) else { return nil }
             return document.serverNames(under: source.serversKey)

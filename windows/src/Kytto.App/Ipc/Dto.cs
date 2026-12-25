@@ -83,7 +83,13 @@ internal sealed record ClientDto(
     /// </summary>
     bool IsRepositoryFile = false,
     /// <summary>Whether this client sends every tool definition up front (roadmap §16).</summary>
-    ToolLoadingDto? ToolLoading = null);
+    ToolLoadingDto? ToolLoading = null,
+    /// <summary>
+    /// Whether Gateway mode can write this client's entries. False for a client whose
+    /// entry shape the migration does not model (OpenCode), so the page does not offer
+    /// an action that can only fail.
+    /// </summary>
+    bool SupportsGateway = false);
 
 /// <param name="Mode"><c>deferred</c> | <c>all</c> | <c>unknown</c>.</param>
 internal sealed record ToolLoadingDto(string Mode, string? Note);

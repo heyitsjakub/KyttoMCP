@@ -101,6 +101,9 @@ const state = {
   // disk, so the cell must not accept a second click until the first lands.
   busyCells: new Set(),
   notice: null,
+  // The notice that answers something done in the open sheet. Drawn inside it,
+  // because the workspace behind a sheet is blurred and inert.
+  sheetNotice: null,
   // The server whose contract alert is being marked as reviewed.
   acknowledgingContract: null,
   // The backup being reverted. Every Revert waits for it: two reverts racing on
@@ -178,6 +181,11 @@ export function setState(changes) {
   const previousNotice = state.notice;
   const previousRestarts = state.pendingRestarts;
   Object.assign(state, changes);
+  if (Object.hasOwn(changes, 'notice')) {
+    state.sheetNotice = state.sheet ? changes.notice : null;
+  } else if (state.sheet?.kind !== previousSheet?.kind || state.sheet?.serverId !== previousSheet?.serverId) {
+    state.sheetNotice = null;
+  }
   reconcile(changes);
 
   const exits = [];

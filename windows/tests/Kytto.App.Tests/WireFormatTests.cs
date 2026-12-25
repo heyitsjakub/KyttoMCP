@@ -536,7 +536,7 @@ public class WireFormatTests
             ["id", "displayName", "shortName", "iconAsset", "state", "configPathDisplay",
              "configFormatDisplay", "offSwitchSummary", "serverCount", "schemaQuirks",
              "isReadOnly", "configurationScope", "scopeLabel", "toolBudget", "toolSwitchSummary",
-             "canRestart", "restartCaveat", "isRepositoryFile", "toolLoading"],
+             "canRestart", "restartCaveat", "isRepositoryFile", "toolLoading", "supportsGateway"],
             KeysOf(encoded));
         var budget = encoded.GetProperty("toolBudget");
         Assert.Equal(
@@ -578,6 +578,21 @@ public class WireFormatTests
         var repository = Encode(Client(repositoryId, true, true).ToDto(Budget(repositoryId)));
         Assert.True(repository.GetProperty("isRepositoryFile").GetBoolean());
         Assert.Equal("unknown", repository.GetProperty("toolLoading").GetProperty("mode").GetString());
+        Assert.False(repository.GetProperty("supportsGateway").GetBoolean());
+    }
+
+    /// <summary>The page hides “Use Gateway…” on <c>false</c>, so only OpenCode may say it.</summary>
+    [Fact]
+    public void OnlyAClientWhoseEntriesGatewayCannotWriteSaysSo()
+    {
+        foreach (var id in ClientIds.All)
+        {
+            var client = new DiscoveredClient(
+                id, "Client", "client-custom", true, true, "path", "JSON", "Off.", 1, "Quirks.", false,
+                ConfigurationScope.Global, "");
+            var encoded = Encode(client.ToDto(new ClientToolBudget(id, 0, 0, [], null, null)));
+            Assert.Equal(id != ClientId.OpenCode, encoded.GetProperty("supportsGateway").GetBoolean());
+        }
     }
 
     [Fact]

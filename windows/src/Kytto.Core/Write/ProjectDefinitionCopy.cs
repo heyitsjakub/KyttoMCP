@@ -134,11 +134,12 @@ public sealed class ProjectDefinitionCopy
                     var root = document.Root;
                     if (root.Members is null ||
                         (root[map.ServersKey] is { } servers && servers.Members is null) ||
-                        root.Members.Count(member => member.Key == map.ServersKey) > 1)
+                        root.Members.Count(member => member.Key == map.ServersKey) > 1 ||
+                        document.NestedServerMap(map.ServersKey, descriptor.ServerSchema) is { Members: null })
                     {
                         blockers.Add("The destination server map is invalid or ambiguous.");
                     }
-                    if (document.ServerKey(server.Id, map.ServersKey) is not null) nameTaken = true;
+                    if (document.ServerPath(server.Id, map.ServersKey, descriptor.ServerSchema) is not null) nameTaken = true;
                 }
                 else if (TomlDocument.Parse(text).ServerName(server.Id, map.ServersKey) is not null)
                 {

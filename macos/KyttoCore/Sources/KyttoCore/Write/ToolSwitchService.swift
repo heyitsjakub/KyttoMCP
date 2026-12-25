@@ -117,10 +117,9 @@ public struct ToolSwitchService: Sendable {
                     return text
                 }
                 : writer.edit(url: url, clientID: clientID, pathDisplay: configDisplay, expecting: ledger.digest(for: url)) { document in
-                    guard let name = try document.serverKey(for: server.id, under: source.serversKey) else {
+                    guard let path = try document.serverPath(for: server.id, under: source.serversKey, schema: descriptor.serverSchema) else {
                         throw ToolSwitchError.notInClient(server: server.name, client: descriptor.displayName)
                     }
-                    let path = [source.serversKey, name]
                     guard let entry = document.value(at: path), let members = entry.members else {
                         throw JSONEditError.notAnObject(path)
                     }
@@ -142,7 +141,7 @@ public struct ToolSwitchService: Sendable {
         case .prefixedToolMap(let mapKey):
             url = configURL
             receipt = try writer.edit(url: url, clientID: clientID, pathDisplay: configDisplay, expecting: ledger.digest(for: url)) { document in
-                guard let name = try document.serverKey(for: server.id, under: source.serversKey) else {
+                guard let name = try document.serverPath(for: server.id, under: source.serversKey, schema: descriptor.serverSchema)?.last else {
                     throw ToolSwitchError.notInClient(server: server.name, client: descriptor.displayName)
                 }
                 if let members = document.root[mapKey]?.members {
@@ -171,7 +170,7 @@ public struct ToolSwitchService: Sendable {
         case .permissionRules(let file, let path):
             // The rule names the server as the config file spells it.
             guard let name = try (try? JSONDocument.parse(contentsOf: configURL))?
-                .serverKey(for: server.id, under: source.serversKey)
+                .serverPath(for: server.id, under: source.serversKey, schema: descriptor.serverSchema)?.last
             else { throw ToolSwitchError.notInClient(server: server.name, client: descriptor.displayName) }
             url = file.resolve(home: home)
             receipt = try writer.edit(url: url, clientID: clientID, pathDisplay: file.displayString(), expecting: ledger.digest(for: url)) { document in

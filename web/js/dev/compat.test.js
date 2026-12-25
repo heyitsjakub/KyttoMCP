@@ -64,13 +64,14 @@ test('an agent import is described and applied in the canonical shape', () => {
 
 test('the skills inventory arrives as skills with a conflict flag', () => {
   const inventory = adaptReply('skills.inventory', {}, {
-    entries: [{ id: 's1', name: 'pdf', description: null, agent: 'Claude', scope: 'global', scopeLabel: 'Claude · global', pathDisplay: '~/.claude/skills/pdf', metadataStatus: 'complete', isDuplicate: true, hasConflict: true, duplicateGroup: 'g' }],
+    entries: [{ id: 's1', name: 'pdf', description: null, agent: 'Claude', scope: 'global', scopeLabel: 'Claude · global', pathDisplay: '~/.claude/skills/pdf', metadataStatus: 'complete', isDuplicate: true, hasConflict: true, duplicateGroup: 'g', warnings: ['Same name.'] }],
     warnings: [],
     roots: ['Claude · global'],
   });
   assert.equal(inventory.skills.length, 1);
   assert.equal(inventory.skills[0].locationDisplay, '~/.claude/skills/pdf');
   assert.equal(inventory.skills[0].isConflict, true);
+  assert.deepEqual(inventory.skills[0].warnings, ['Same name.']);
   assert.equal(inventory.skills[0].description, '');
   const canonical = { skills: [], warnings: [] };
   assert.equal(adaptReply('skills.inventory', {}, canonical), canonical);

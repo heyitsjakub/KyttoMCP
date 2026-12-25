@@ -238,11 +238,11 @@ public struct ToggleService: Sendable {
         serversKey: String,
         in document: JSONDocument,
         clientID: ClientID
-    ) -> String {
+    ) throws -> String {
         switch arriving {
         case .verbatim(let text): text
         case .fromModel:
-            jsonLiteral(
+            try jsonLiteral(
                 for: server, serversKey: serversKey, in: document,
                 schema: descriptors.first { $0.id == clientID }?.serverSchema ?? .standard
             )
@@ -307,9 +307,9 @@ public struct ToggleService: Sendable {
         serversKey: String,
         in document: JSONDocument,
         schema: ServerSchema = .standard
-    ) -> String {
+    ) throws -> String {
         let unit = IndentStyle.detect(in: document.sourceText).text
-        let map = document.value(at: [serversKey])
+        let map = try document.value(at: document.newServerMapPath(under: serversKey, schema: schema))
         let baseIndent: String = if let first = map?.members?.first {
             document.lineIndent(at: first.span.start)
         } else if let map {
@@ -433,7 +433,8 @@ public struct ToggleService: Sendable {
             pathDisplay: display,
             expecting: ledger.digest(for: url)
         ) { document in
-            guard let key = try document.serverKey(for: server.id, under: serversKey) else {
+            let schema = self.schema(of: .configFile(clientID))
+            guard let path = try document.serverPath(for: server.id, under: serversKey, schema: schema) else {
                 if server.enabledIn[clientID] ?? .absent != .absent {
                     throw ToggleError.bundledServerNotToggleable(server.name)
                 }
@@ -441,14 +442,14 @@ public struct ToggleService: Sendable {
                 let arriving = try arrivingDefinition(for: server, in: clientID)
                 return try document.settingMember(
                     server.name,
-                    at: [serversKey],
-                    to: literal(for: arriving, server: server, serversKey: serversKey, in: document, clientID: clientID)
+                    at: try document.newServerMapPath(under: serversKey, schema: schema),
+                    to: try literal(for: arriving, server: server, serversKey: serversKey, in: document, clientID: clientID)
                 )
             }
 
             // Absent means on. A server already in the state asked for is not
             // written at all, so a no-op click costs no backup slot.
-            let path = [serversKey, key]
+            let flag = schema.inlineFlag(at: path, default: flag)
             guard let entry = document.value(at: path), let members = entry.members else {
                 throw JSONEditError.notAnObject(path)
             }
@@ -548,7 +549,7 @@ public struct ToggleService: Sendable {
                         // takes its name from whichever client listed it first, and
                         // the client matches its deny list against its own key.
                         let spelling = (try? JSONDocument.parse(contentsOf: resolver.resolveServerMap(configFile, for: clientID)))
-                            .flatMap { try? $0.serverKey(for: server.id, under: serversKey) } ?? server.name
+                            .flatMap { try? $0.serverPath(for: server.id, under: serversKey, schema: schema(of: .configFile(clientID))) }?.last ?? server.name
                         return try document.appendingElement(
                             document.objectLiteral(
                                 [(nameField, JSONText.string(spelling))],
@@ -649,13 +650,13 @@ public struct ToggleService: Sendable {
             // Discovery said this client does not have it. If the file disagrees,
             // the file wins: overwriting a definition someone may have edited by
             // hand is not what a click on an empty cell asked for.
-            guard try document.serverKey(for: server.id, under: serversKey) == nil else {
+            guard try document.serverPath(for: server.id, under: serversKey, schema: schema(of: .configFile(clientID))) == nil else {
                 return document.sourceText
             }
             return try document.settingMember(
                 server.name,
-                at: [serversKey],
-                to: literal(for: arriving, server: server, serversKey: serversKey, in: document, clientID: clientID)
+                at: try document.newServerMapPath(under: serversKey, schema: schema(of: .configFile(clientID))),
+                to: try literal(for: arriving, server: server, serversKey: serversKey, in: document, clientID: clientID)
             )
         }
         ledger.record(receipt.digest, for: url)
@@ -733,24 +734,24 @@ public struct ToggleService: Sendable {
             ) { document in
                 // The spelling this file uses, which need not be the row's: the
                 // matrix merges `GitHub` and `github` into one row.
-                let key = try document.serverKey(for: server.id, under: serversKey)
+                let path = try document.serverPath(for: server.id, under: serversKey, schema: schema(of: .configFile(clientID)))
 
                 if let arriving {
                     // Already defined here — put back by hand, or edited in place.
                     // The file wins; restoring held bytes over it would undo
                     // whatever is there now.
-                    guard key == nil else { return document.sourceText }
+                    guard path == nil else { return document.sourceText }
                     restored = true
                     // Back under the spelling it was held under, which is this
                     // file's own — not the merged row's, which may come from
                     // another client.
                     return try document.settingMember(
                         previousPark?.serverName ?? server.name,
-                        at: [serversKey],
-                        to: literal(for: arriving, server: server, serversKey: serversKey, in: document, clientID: clientID)
+                        at: try document.newServerMapPath(under: serversKey, schema: schema(of: .configFile(clientID))),
+                        to: try literal(for: arriving, server: server, serversKey: serversKey, in: document, clientID: clientID)
                     )
                 }
-                guard let key, let member = document.value(at: [serversKey])?.member(key) else {
+                guard let path, let key = path.last, let value = document.value(at: path) else {
                     return document.sourceText
                 }
                 // Park the exact bytes before they go, so switching back is a
@@ -759,10 +760,10 @@ public struct ToggleService: Sendable {
                 try parkStore.park(
                     clientID: clientID,
                     serverName: key,
-                    sourceText: document.slice(member.value.span)
+                    sourceText: document.slice(value.span)
                 )
                 parked = true
-                return try document.removingMember(key, at: [serversKey])
+                return try document.removingMember(key, at: Array(path.dropLast()))
             }
         } catch {
             // The park happened inside the transaction. If the write was then

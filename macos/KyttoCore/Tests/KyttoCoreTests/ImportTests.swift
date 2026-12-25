@@ -83,4 +83,24 @@ struct ImportTests {
         #expect(result.candidates.map(\.name) == ["small"])
         #expect(result.warnings.contains { $0.contains("larger than 1 MB") })
     }
+
+    @Test("a package suggests each command inside the folder, and known servers name their clients")
+    func libraryPackageCommands() throws {
+        let harness = try ToggleHarness()
+        defer { harness.cleanUp() }
+        let root = FileManager.default.temporaryDirectory
+            .appending(path: "KyttoLibraryBins-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data(#"{"name":"@x/tools","main":"lib.js","bin":{"fetch":"fetch.js","alpha":"bin/a.js","away":"../out.js","root":"/etc/x.js"}}"#.utf8)
+            .write(to: root.appending(path: "package.json"))
+        try harness.home.write(#"{"mcpServers":{"Fetch":{"command":"uvx"}}}"#, to: ".cursor/mcp.json")
+
+        let result = MCPLibraryScanner(root: root, configuredServers: harness.discover().servers).scan()
+        try #require(result.candidates.map(\.name) == ["alpha", "fetch"])
+        #expect(result.candidates[0].draft.args.first?.hasSuffix("/\(root.lastPathComponent)/bin/a.js") == true)
+        #expect(result.candidates[0].detectedClientIDs.isEmpty)
+        #expect(result.candidates[1].detectedClientIDs == [.cursor])
+        #expect(!result.candidates[1].missingClientIDs.contains(.cursor))
+    }
 }

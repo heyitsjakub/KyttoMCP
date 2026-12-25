@@ -23,6 +23,7 @@ install();
 // to initials instead of asking a shell that is not there.
 const { render } = await import('../screens/matrix.js');
 const { renderServerDetail, renderServerInspector } = await import('../screens/serverDetail.js');
+const { checkTime, configurationLabel } = await import('../screens/serverRow.js');
 const stub = globalThis.__kyttoStub;
 
 async function load(extra = {}) {
@@ -56,6 +57,12 @@ const draw = () => {
 const first = (selector) => draw().querySelector(selector);
 const all = (selector) => draw().querySelectorAll(selector);
 const rowIds = () => all('tr[data-server-id]').map((row) => row.dataset.serverId);
+
+/// Closing a sheet or a notice holds it for its exit animation; here it goes at once.
+const withTimers = (t) => {
+  globalThis.window = { setTimeout: (finish) => finish() };
+  t.after(() => delete globalThis.window);
+};
 
 // MARK: - Rendering
 
@@ -184,11 +191,55 @@ test('every row says how its last check went in words, not only in a dot', async
       row.querySelector('.server-health-label').textContent,
     ]),
   );
-  assert.equal(labels.filesystem, 'Check passed');
-  assert.equal(labels.xcodebuildmcp, 'Check failed');
+  assert.match(labels.filesystem, /^Last check passed · /);
+  assert.match(labels.xcodebuildmcp, /^Last check failed · /);
   assert.equal(labels.intercom, 'Sign-in required');
   assert.equal(labels.affinity, 'Not checked');
   for (const row of all('tr[data-server-id]')) assert.ok(row.querySelector('.status-dot'), row.dataset.serverId);
+});
+
+test('what the files say is shown apart from how the last check went', async () => {
+  await load();
+  const base = getState().servers.find((server) => server.id === 'filesystem');
+  const off = Object.fromEntries(Object.keys(base.enabledIn).map((id) => [id, 'absent']));
+  const labels = (server) => {
+    setState({ servers: getState().servers.map((entry) => (entry.id === server.id ? server : entry)) });
+    const row = all('tr[data-server-id]').find((entry) => entry.dataset.serverId === server.id);
+    return ['.server-config-label', '.server-health-label'].map((name) => row.querySelector(name).textContent);
+  };
+
+  // Switched off, and its old check still reads as what it was.
+  const [config, check] = labels({ ...base, enabledIn: { ...off, cursor: 'disabled' } });
+  assert.equal(config, 'Disabled');
+  assert.match(check, /^Last check passed · /);
+  // On, and never checked.
+  assert.deepEqual(labels({ ...base, enabledIn: { ...off, cursor: 'enabled' }, health: null }), ['Configured', 'Not checked']);
+  // On in one client is configured, whatever the others say.
+  assert.equal(labels({ ...base, enabledIn: { ...off, cursor: 'disabled', codex: 'enabled' } })[0], 'Configured');
+});
+
+test('a check says when it ran and that it is not a client connection', async () => {
+  const now = new Date(2026, 11, 25, 15, 0);
+  const at = (...parts) => new Date(...parts).getTime() / 1000;
+  const today = checkTime(at(2026, 11, 25, 9, 5), now);
+  assert.match(today, /05/);
+  assert.doesNotMatch(today, /25/);
+  assert.match(checkTime(at(2026, 11, 24, 23, 59), now), /24/);
+  assert.match(checkTime(at(2025, 11, 25, 9, 5), now), /2025/);
+  // Last year, but only days ago.
+  assert.doesNotMatch(checkTime(at(2026, 11, 24), new Date(2027, 0, 2)), /2026/);
+
+  await load({ selectedServerId: 'filesystem' });
+  const row = all('tr[data-server-id]').find((entry) => entry.dataset.serverId === 'filesystem');
+  assert.match(row.querySelector('.server-health-label').title, /does not confirm that a client session/);
+  assert.match(first('.server-inspector .check-scope').textContent, /does not confirm that a client session/);
+});
+
+test('the client screen says whether that client has the server on', () => {
+  const server = { enabledIn: { cursor: 'enabled', codex: 'disabled' } };
+  assert.equal(configurationLabel(server).textContent, 'Configured');
+  assert.equal(configurationLabel(server, { id: 'codex' }).textContent, 'Disabled');
+  assert.equal(configurationLabel(server, { id: 'vsCode' }).textContent, 'Not configured');
 });
 
 test('plugin rows show source, version and read-only, and every one of their switches is off limits', async () => {
@@ -238,6 +289,52 @@ test('the detail sheet and the inspector show the same sections for every kind o
       id,
     );
   }
+});
+
+test('a message about the open sheet is drawn in the sheet, not on the blurred page behind it', async (t) => {
+  withTimers(t);
+  await load({ notice: { kind: 'info', message: 'Earlier' } });
+  setState({ sheet: { kind: 'detail', serverId: 'filesystem' } });
+  const inSheet = () => all('.sheet .notice-message').map((entry) => entry.textContent);
+  assert.ok(!inSheet().includes('Earlier'), 'an older notice stays on the page');
+
+  setState({ notice: { kind: 'error', message: 'That failed' } });
+  assert.equal(inSheet()[0], 'That failed');
+  assert.equal(all('.notice-message').filter((entry) => entry.textContent === 'That failed').length, 1);
+
+  setState({ sheet: null });
+  assert.deepEqual(inSheet(), []);
+  assert.equal(first('.notice-message').textContent, 'That failed');
+  await load({ notice: null });
+});
+
+test('Gateway mode is not offered in a client that cannot take it', async (t) => {
+  withTimers(t);
+  await load({ gatewayRoutes: [] });
+  const offers = () => {
+    setState({ sheet: { kind: 'detail', serverId: 'filesystem' } });
+    return all('.sheet [data-action="enable-gateway"]').map((entry) => entry.dataset.clientId);
+  };
+  const before = offers();
+  assert.ok(before.length > 0);
+  setState({
+    clients: getState().clients.map((client) => (client.id === before[0] ? { ...client, supportsGateway: false } : client)),
+  });
+  assert.deepEqual(offers(), before.slice(1));
+  await load();
+});
+
+test('provenance is written in words', async (t) => {
+  withTimers(t);
+  await load();
+  const server = getState().servers.find((entry) => entry.id === 'filesystem');
+  setState({
+    servers: [{ ...server, provenance: { ...server.provenance, sourceKind: 'localExecutable', confidence: 'identified', maintenanceState: 'healthy' } }],
+    sheet: { kind: 'detail', serverId: 'filesystem' },
+  });
+  const words = first('.sheet .provenance-section').querySelectorAll('dd').map((entry) => entry.textContent);
+  assert.deepEqual(words.slice(0, 3), ['Local executable', 'Identified', 'Healthy']);
+  await load();
 });
 
 test('the inspector draws without a sheet, and its tool rows remember what was opened', async () => {

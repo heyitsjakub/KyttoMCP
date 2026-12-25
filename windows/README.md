@@ -74,7 +74,7 @@ difference is the substance of the matrix.
 | Codex | `%USERPROFILE%\.codex\config.toml` | TOML | `enabled = false` on the server's own table |
 | Antigravity | `%USERPROFILE%\.gemini\config\mcp_config.json` | JSON | `"disabled": true` on the server's own entry |
 | Devin Desktop (formerly Windsurf) | `%APPDATA%\devin\mcp_config.json` | JSON | `"disabled": true` on the server's own entry |
-| OpenCode | `%USERPROFILE%\.config\opencode\opencode.json` (`mcp`) | JSONC | `"enabled": false` on the server's own entry |
+| OpenCode | `%USERPROFILE%\.config\opencode\opencode.json` (`mcp`) | JSONC | `"enabled": false` on the server's own entry; `"disabled": true` for an OpenCode v2 entry under `mcp.servers` |
 
 Antigravity, Devin Desktop and OpenCode were added in 1.0.9.1, and none of the three
 was installed on the machine the Windows port was written on: their paths and the way

@@ -1,7 +1,7 @@
 # Windows release
 
-The current Windows release is [1.0.9.7](releases/1.0.9.7.md).
-The [1.0.9.6 release notes](releases/1.0.9.6.md) record the previous installer and its verification results.
+The current Windows release is [1.1](releases/1.1.md).
+The [1.0.9.7 release notes](releases/1.0.9.7.md) record the previous installer and its verification results.
 
 Before creating an artifact, the exact release sources must pass:
 

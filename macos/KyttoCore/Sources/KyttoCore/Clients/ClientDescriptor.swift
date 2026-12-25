@@ -333,6 +333,9 @@ public struct ClientDescriptor: Sendable {
         var parts: [String] = []
         if let editable = editableServerMap {
             parts.append(editable.enablement.offSwitchSummary)
+            if let nested = serverSchema.nestedServersKey {
+                parts.append("An entry under \(editable.serversKey).\(nested) gets disabled = true instead.")
+            }
         }
         for source in sources {
             switch source {

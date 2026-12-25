@@ -30,6 +30,7 @@ struct SkillsInventoryTests {
         #expect(reviews.count == 2)
         #expect(reviews.allSatisfy { $0.isDuplicate })
         #expect(reviews.allSatisfy { $0.hasConflict })
+        #expect(reviews.allSatisfy { $0.warnings == ["Another discovered skill uses the same name with different content."] })
         #expect(Set(reviews.map(\.duplicateGroup)).count == 1)
         #expect(reviews.map(\.scope).contains(.global))
         #expect(reviews.map(\.scope).contains(.workspace))
@@ -127,6 +128,33 @@ struct SkillsInventoryTests {
         #expect(nested.description == "Top level.")
         #expect(nested.name == "nested", "the directory name, not the nested mapping's")
         #expect(nested.metadataStatus == .missingName)
+    }
+
+    @Test("identical content is noted under any name, and an unreadable file is no conflict")
+    func identicalContent() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appending(path: "KyttoSkillsCopies-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for (name, data) in [
+            ("one", Data("# Same text\n".utf8)), ("two", Data("# Same text\n".utf8)),
+            ("big", Data("---\nname: large\n---\n".utf8)), ("large", Data(repeating: 65, count: 128 * 1024 + 1)),
+        ] {
+            let folder = root.appending(path: name)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try data.write(to: folder.appending(path: "SKILL.md"))
+        }
+
+        let entries = SkillsInventoryScanner(roots: [
+            SkillInventoryRoot(url: root, agent: "Codex", scope: .global, label: "Codex global"),
+        ]).scan().entries
+        for name in ["one", "two"] {
+            let entry = try #require(entries.first { $0.name == name })
+            #expect(entry.isDuplicate && !entry.hasConflict)
+            #expect(entry.warnings == ["Another discovered skill has identical content."])
+        }
+        let large = entries.filter { $0.name == "large" }
+        #expect(large.count == 2)
+        #expect(large.allSatisfy { $0.isDuplicate && !$0.hasConflict })
     }
 
     @Test("oversized skill metadata is reported without exposing its contents")

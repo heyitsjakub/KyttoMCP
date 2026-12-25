@@ -405,7 +405,10 @@ public static class ClientRegistry
             "A schema of its own, under `mcp` rather than `mcpServers`: " +
             "`type: \"local\"` with the command and its arguments as one array in " +
             "`command` and variables in `environment`, or `type: \"remote\"` with a " +
-            "`url`. `enabled: false` switches a server off and keeps it. The file is " +
+            "`url`. `enabled: false` switches a server off and keeps it. OpenCode v2 " +
+            "puts servers under `mcp.servers` and switches one off with " +
+            "`disabled: true`; it reads both forms, so Kytto edits each entry in the " +
+            "form it has. The file is " +
             "JSONC — comments and trailing commas survive a write — and holds " +
             "OpenCode's whole configuration, including the `tools` map that " +
             "switches off single MCP tools as `<server>_<tool>`. A global " +

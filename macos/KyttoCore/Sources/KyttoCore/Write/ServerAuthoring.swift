@@ -315,12 +315,14 @@ public struct ServerAuthoring: Sendable {
                         url: url, clientID: target.clientID,
                         pathDisplay: target.snapshot.pathDisplay, expecting: expecting
                     ) { document in
-                        let name = try document.serverKey(for: server.id, under: source.serversKey) ?? server.name
+                        let schema = self.schema(of: target.clientID)
+                        let path = try document.serverPath(for: server.id, under: source.serversKey, schema: schema)
+                            ?? [source.serversKey, server.name]
                         // OpenCode keeps the arguments after the command in one
                         // array, so the model's argument N is element N + 1.
-                        let isArgv = schema(of: target.clientID).shape == .openCode
+                        let isArgv = schema.shape == .openCode
                         return try document.replacingString(
-                            inArrayAt: [source.serversKey, name, isArgv ? "command" : "args"],
+                            inArrayAt: path + [isArgv ? "command" : "args"],
                             position: isArgv ? edit.index + 1 : edit.index,
                             expecting: edit.expected,
                             with: edit.replacement
@@ -433,10 +435,12 @@ public struct ServerAuthoring: Sendable {
                         url: url, clientID: clientID, pathDisplay: pathDisplay, expecting: expecting
                     ) { document in
                         // The spelling this file uses, which need not be the row's.
-                        guard let key = try document.serverKey(for: server.id, under: source.serversKey) else {
+                        guard let path = try document.serverPath(
+                            for: server.id, under: source.serversKey, schema: schema(of: clientID)
+                        ), let key = path.last else {
                             return document.sourceText
                         }
-                        return try document.removingMember(key, at: [source.serversKey])
+                        return try document.removingMember(key, at: Array(path.dropLast()))
                     }
                 case .toml:
                     try writer.edit(
@@ -525,34 +529,37 @@ public struct ServerAuthoring: Sendable {
                         // Already here: splice the draft into the definition the
                         // file has, under the spelling it has (§6.3).
                         let identity = Server.identity(for: oldName ?? draft.trimmedName)
-                        if let key = try document.serverKey(for: identity, under: source.serversKey) {
+                        let schema = self.schema(of: clientID)
+                        if let path = try document.serverPath(for: identity, under: source.serversKey, schema: schema),
+                           let key = path.last {
+                            let mapPath = Array(path.dropLast())
                             if requireAbsent { throw AuthoringError.invalid([.nameTaken(draft.trimmedName)]) }
                             var text = document.sourceText
                             var name = key
                             if oldName != nil {
-                                let clash = try document.serverKey(
-                                    for: Server.identity(for: draft.trimmedName), under: source.serversKey
+                                let clash = try document.serverPath(
+                                    for: Server.identity(for: draft.trimmedName), under: source.serversKey, schema: schema
                                 )
-                                guard clash == nil || clash == key else {
+                                guard clash == nil || clash == path else {
                                     throw AuthoringError.invalid([.nameTaken(draft.trimmedName)])
                                 }
                                 // A rename is the key and nothing else.
                                 let member = try JSONDocument.soleMember(
-                                    key, in: document.value(at: [source.serversKey])?.members ?? [],
-                                    at: [source.serversKey]
+                                    key, in: document.value(at: mapPath)?.members ?? [],
+                                    at: mapPath
                                 )
-                                guard let member else { throw JSONEditError.pathNotFound([source.serversKey, key]) }
+                                guard let member else { throw JSONEditError.pathNotFound(path) }
                                 text = document.replacing(member.keySpan, with: JSONText.string(draft.trimmedName))
                                 name = draft.trimmedName
                                 // Tool switches that name the server move with it.
                                 if case .prefixedToolMap(let mapKey)? = descriptors.first(where: { $0.id == clientID })?.toolSwitch {
                                     text = try ToolSwitch.renamingMapRules(
-                                        in: text, mapKey: mapKey, serversKey: source.serversKey,
+                                        in: text, mapKey: mapKey, serversKey: source.serversKey, schema: schema,
                                         from: key, to: draft.trimmedName
                                     )
                                 }
                             }
-                            return try draft.splicingJSON(into: text, at: [source.serversKey, name], schema: schema(of: clientID))
+                            return try draft.splicingJSON(into: text, at: mapPath + [name], schema: schema)
                         }
 
                         // New to this file: the definition has to be rendered.
@@ -561,7 +568,8 @@ public struct ServerAuthoring: Sendable {
                         // Indent to match the siblings this will sit beside, or the
                         // map itself when it is the first entry.
                         let unit = IndentStyle.detect(in: current.sourceText).text
-                        let map = current.value(at: [source.serversKey])
+                        let mapPath = try current.newServerMapPath(under: source.serversKey, schema: schema)
+                        let map = current.value(at: mapPath)
                         let baseIndent: String = if let first = map?.members?.first {
                             current.lineIndent(at: first.span.start)
                         } else if let map {
@@ -572,8 +580,8 @@ public struct ServerAuthoring: Sendable {
 
                         return try current.settingMember(
                             draft.trimmedName,
-                            at: [source.serversKey],
-                            to: draft.definition(baseIndent: baseIndent, unit: unit, schema: schema(of: clientID))
+                            at: mapPath,
+                            to: draft.definition(baseIndent: baseIndent, unit: unit, schema: schema)
                         )
                     }
                 case .toml:

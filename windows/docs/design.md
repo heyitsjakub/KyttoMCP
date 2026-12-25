@@ -170,14 +170,17 @@ collection or any mutation loop.
 |---|---|---|
 | Antigravity | `~/.gemini/config/mcp_config.json` (`mcpServers`)<br>Windows `%USERPROFILE%\.gemini\config\mcp_config.json` | `"disabled": true` on the entry |
 | Devin Desktop (Windsurf until June 2026) | `~/.config/devin/mcp_config.json` (`mcpServers`)<br>Windows `%APPDATA%\devin\mcp_config.json` | `"disabled": true` on the entry |
-| OpenCode | `~/.config/opencode/opencode.json` (`mcp`)<br>Windows `%USERPROFILE%\.config\opencode\opencode.json` | `"enabled": false` on the entry |
+| OpenCode | `~/.config/opencode/opencode.json` (`mcp`)<br>Windows `%USERPROFILE%\.config\opencode\opencode.json` | `"enabled": false` on the entry; `"disabled": true` on a v2 entry under `mcp.servers` |
 
 These three are JSON, but they do not all spell an entry the way the first
 five do, so the per-server shape is data on the descriptor (`ServerSchema`)
 next to the path and the off switch. Antigravity writes a remote endpoint as
 `serverUrl`, rejects a `type` and accepts only Streamable HTTP; Devin Desktop
 states only the legacy transport, as `transport: "sse"`; OpenCode has its own
-entry — `type: local|remote`, one argv array in `command`, `environment`. A copy
+entry — `type: local|remote`, one argv array in `command`, `environment` — and
+two places for it: v1's `mcp.<name>` and v2's `mcp.servers.<name>`, which one file
+may mix. Each entry is edited where it is and in the form it has, a new one joins
+the format the file already uses, and a name in both is shown but not edited. A copy
 between two `mcpServers`-shaped clients respells just the keys they disagree on
 and keeps `headers`, `cwd` and unknown keys; a copy into or out of OpenCode is
 rendered from the model and refused when it would drop headers, a working
@@ -459,7 +462,7 @@ Row states:
 - gray dot — not checked yet
 - warning-tinted row — token weight above threshold (default 20k)
 
-Header shows total configured / active count and summed token weight of enabled servers.
+Header shows total configured / enabled count and summed token weight of enabled servers.
 
 Footer bar shows pending-restart warning: *"Restart Claude Desktop to apply 2 changes"* — clients hold config in memory and only pick up changes on restart. Do not try to work around this, just state it clearly. Also show last backup timestamp.
 
@@ -504,9 +507,11 @@ When a refresh stops reporting the chosen scope, the scope returns to *All
 sources*; when a filter hides the server the inspector is showing, the selection
 is cleared (§7.1.2).
 
-Every row says, in words, how its last check went and where it came from —
-*Check passed · Configuration*, *Sign-in required*, *Read-only · Plugin · Demo
-tools 2.0* — so neither is carried by a dot or a colour alone. **Check visible**
+Every row says, in words, what the configuration says (*Configured*, *Disabled*),
+how and when Kytto's own last check went, and where it came from when that is
+not a plain configuration entry —
+*Configured*, *Last check passed · 14:05*, *Read-only · Plugin · Demo tools
+2.0* — so none of them is carried by a dot or a colour alone. **Check visible**
 runs the health checks of the rows the filters leave, one after another, through
 the same `health.check` a single *Check now* uses; the list is fixed when the run
 starts. *MCP Doctor → Check all servers* stays the all-servers run.

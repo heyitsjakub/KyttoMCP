@@ -375,6 +375,10 @@ public sealed record ClientDescriptor(
             if (EditableServerMap is { } editable)
             {
                 parts.Add(editable.Enablement.OffSwitchSummary);
+                if (ServerSchema.NestedServersKey is { } nested)
+                {
+                    parts.Add($"An entry under {editable.ServersKey}.{nested} gets disabled = true instead.");
+                }
             }
             foreach (var source in Sources)
             {

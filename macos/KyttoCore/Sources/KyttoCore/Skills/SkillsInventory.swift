@@ -41,6 +41,8 @@ public struct SkillInventoryEntry: Identifiable, Sendable {
     public let isDuplicate: Bool
     public let hasConflict: Bool
     public let duplicateGroup: String
+    /// Why this entry overlaps another one, in words.
+    public let warnings: [String]
 }
 
 public struct SkillsInventoryResult: Sendable {
@@ -66,7 +68,8 @@ public struct SkillsInventoryScanner: Sendable {
         let scopeLabel: String
         let pathDisplay: String
         let metadataStatus: SkillMetadataStatus
-        let contentDigest: String
+        /// Nil when the file could not be read, so it matches nothing.
+        let contentDigest: String?
     }
 
     private let roots: [SkillInventoryRoot]
@@ -116,9 +119,19 @@ public struct SkillsInventoryScanner: Sendable {
         }
 
         let grouped = Dictionary(grouping: drafts, by: { normalize($0.name) })
+        let copies = Dictionary(grouping: drafts.filter { $0.contentDigest != nil }, by: \.contentDigest)
         let entries = drafts.map { draft in
             let peers = grouped[normalize(draft.name)] ?? []
-            let digestSet = Set(peers.map(\.contentDigest))
+            let sharesName = peers.count > 1
+            let hasConflict = Set(peers.compactMap(\.contentDigest)).count > 1
+            let hasCopy = (copies[draft.contentDigest]?.count ?? 0) > 1
+            var notes: [String] = []
+            if sharesName {
+                notes.append(hasConflict
+                    ? "Another discovered skill uses the same name with different content."
+                    : "Another discovered skill uses the same name (case-insensitive).")
+            }
+            if hasCopy { notes.append("Another discovered skill has identical content.") }
             return SkillInventoryEntry(
                 id: draft.id,
                 name: draft.name,
@@ -128,9 +141,10 @@ public struct SkillsInventoryScanner: Sendable {
                 scopeLabel: draft.scopeLabel,
                 pathDisplay: draft.pathDisplay,
                 metadataStatus: draft.metadataStatus,
-                isDuplicate: peers.count > 1,
-                hasConflict: peers.count > 1 && digestSet.count > 1,
-                duplicateGroup: ConfigWriter.digest(of: normalize(draft.name)).prefix(12).description
+                isDuplicate: sharesName || hasCopy,
+                hasConflict: hasConflict,
+                duplicateGroup: ConfigWriter.digest(of: normalize(draft.name)).prefix(12).description,
+                warnings: notes
             )
         }
 
@@ -166,7 +180,7 @@ public struct SkillsInventoryScanner: Sendable {
                 scopeLabel: root.label,
                 pathDisplay: path,
                 metadataStatus: .unreadable,
-                contentDigest: "unreadable"
+                contentDigest: nil
             )
         }
 

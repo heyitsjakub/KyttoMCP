@@ -150,11 +150,54 @@ const DOT_LABEL = {
 /// red, and in compact density it is the only line that says how the last check
 /// went.
 const STATUS_TEXT = {
-  passed: 'Check passed',
-  failed: 'Check failed',
+  passed: 'Last check passed',
+  failed: 'Last check failed',
   needsAuthorization: 'Sign-in required',
   unsupported: 'Check unavailable',
 };
+
+/// What the files say, which is a separate fact from how a check went: a
+/// server can be switched off and have passed, or be configured and never
+/// checked. With a client, only that client's file counts.
+const CONFIG_TEXT = {
+  enabled: ['Configured', 'Switched on in at least one client’s configuration.'],
+  disabled: ['Disabled', 'In a client’s configuration, but switched off in all of them.'],
+  absent: ['Not configured', 'No client’s configuration has this server.'],
+};
+
+const CLIENT_CONFIG_TITLE = {
+  enabled: 'Switched on in this client’s configuration.',
+  disabled: 'In this client’s configuration, but switched off.',
+  absent: 'This client’s configuration does not have this server.',
+};
+
+export function configurationLabel(server, client = null) {
+  const values = client
+    ? [server.enabledIn[client.id] ?? 'absent']
+    : Object.values(server.enabledIn);
+  const value = ['enabled', 'disabled'].find((kind) => values.includes(kind)) ?? 'absent';
+  const [text, title] = CONFIG_TEXT[value];
+  const label = el('span', `server-config-label ${value}`, text);
+  label.title = client ? CLIENT_CONFIG_TITLE[value] : title;
+  return label;
+}
+
+/// What a check proves, and what it does not. Shared with the server detail.
+export const CHECK_SCOPE_NOTE =
+  'Kytto runs this check itself. It does not confirm that a client session has loaded this server.';
+
+/// A clock time today, a date before that, with the year once the date alone
+/// could be misread; the row has no room for it sooner. Absolute, because a row is not
+/// redrawn while "5 minutes ago" goes stale on it.
+export function checkTime(checkedAt, now = new Date()) {
+  const when = new Date(checkedAt * 1000);
+  if (when.toDateString() === now.toDateString()) {
+    return when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  }
+  const halfYear = 183 * 24 * 60 * 60 * 1000;
+  const year = now - when < halfYear ? undefined : 'numeric';
+  return when.toLocaleDateString([], { day: 'numeric', month: 'short', year });
+}
 
 /// "Read-only · Plugin · Demo tools 2.0" — what kind of thing this row is, who
 /// supplied it, and whether Kytto may touch it.
@@ -179,7 +222,8 @@ export function sourceLabel(server) {
 /// "selected" through `aria-pressed` only where there is something to press.
 ///
 /// @param {boolean} settled a check just finished, and the dot says so once.
-export function serverOpener(state, server, settled) {
+/// @param {object|null} client the one client this list is about, if it is.
+export function serverOpener(state, server, settled, client = null) {
   const opener = el('button', 'server-opener');
   opener.dataset.action = 'open-server';
   opener.dataset.serverId = server.id;
@@ -237,17 +281,26 @@ export function serverOpener(state, server, settled) {
   }
   opener.append(title);
 
-  // Status in words beside where the row came from. Wrapping rather than
-  // truncating the pair: a long plugin name must not push the verdict off the row.
+  // Three separate facts in words: what the files say, how Kytto's last check
+  // went and when, and where the row came from. Only the last one truncates.
   const meta = el('div', 'server-meta');
+  const checkedAt = server.health?.checkedAt;
+  const dated = !busy && checkedAt && (status === 'passed' || status === 'failed');
+  const verdict = busy ? 'Checking…' : (STATUS_TEXT[status] ?? 'Not checked');
   const label = el(
     'span',
     `server-health-label ${busy ? 'checking' : DOT_STATE[status] ?? 'unchecked'}`,
-    busy ? 'Checking…' : (STATUS_TEXT[status] ?? 'Not checked'),
+    dated ? `${verdict} · ${checkTime(checkedAt)}` : verdict,
   );
-  const origin = el('span', 'server-source-label', sourceLabel(server));
-  origin.title = origin.textContent;
-  meta.append(label, origin);
+  if (dated) label.title = `Checked ${new Date(checkedAt * 1000).toLocaleString()}. ${CHECK_SCOPE_NOTE}`;
+  meta.append(configurationLabel(server, client), label);
+  // A plain entry in a file Kytto can edit needs no third label.
+  const source = sourceLabel(server);
+  if (source !== 'Configuration') {
+    const origin = el('span', 'server-source-label', source);
+    origin.title = source;
+    meta.append(origin);
+  }
   opener.append(meta);
 
   // A failed check replaces the command with the reason it failed — that is what

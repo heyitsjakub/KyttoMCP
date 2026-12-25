@@ -300,7 +300,7 @@ function serverTable(state, client, servers, { title, hint, flipped, settled }) 
     tr.dataset.serverId = server.id;
 
     const nameCell = el('td', 'col-server');
-    nameCell.append(serverOpener(state, server, settled.has(server.id)));
+    nameCell.append(serverOpener(state, server, settled.has(server.id), client));
     tr.append(nameCell);
 
     tr.append(weightCell(server));

@@ -78,6 +78,15 @@ struct ContractFieldDiffTests {
         #expect(fields.last?.explanation?.contains("omitted") == true)
     }
 
+    @Test func unchangedFieldsDoNotUseUpTheLimit() throws {
+        let before = Dictionary(uniqueKeysWithValues: (0..<600).map { ("p\($0)", 0) })
+        var after = before
+        after["p99"] = 1
+        let lhs = String(decoding: try JSONSerialization.data(withJSONObject: before), as: UTF8.self)
+        let rhs = String(decoding: try JSONSerialization.data(withJSONObject: after), as: UTF8.self)
+        #expect(try #require(diff(lhs, rhs)?.details).map(\.path) == ["inputSchema/p99"])
+    }
+
     @Test func oldMetadataDecodesWithoutDetails() throws {
         let bytes = Data(#"{"kind":"inputSchemaChanged","severity":"breaking","toolName":"write","summary":"Input schema changed"}"#.utf8)
         let old = try JSONDecoder().decode(ContractChange.self, from: bytes)

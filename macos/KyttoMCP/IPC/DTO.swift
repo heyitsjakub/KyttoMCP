@@ -124,6 +124,10 @@ struct ClientDTO: Encodable {
     /// What switching a single tool off writes in this client, or null when
     /// only Gateway mode can hide its tools (§7.11).
     let toolSwitchSummary: String?
+    /// Whether Gateway mode can write this client's entries. False for a client
+    /// whose entry shape the migration does not model (OpenCode), so the page
+    /// does not offer an action that can only fail.
+    let supportsGateway: Bool
     /// Whether Kytto can quit and reopen this client's app to apply pending
     /// changes (Restart now, §7.1). False for terminal clients and read-only
     /// sources; those keep "I restarted".
@@ -159,6 +163,7 @@ struct ClientDTO: Encodable {
         self.toolBudget = ClientToolBudgetDTO(toolBudget)
         let descriptor = client.isReadOnly ? nil : ClientRegistry.descriptorIfKnown(for: client.id)
         toolSwitchSummary = descriptor?.toolSwitch?.summary
+        supportsGateway = descriptor.map { $0.editableServerMap != nil && $0.serverSchema.shape == .mcpServers } ?? false
         // Discovery has already asked LaunchServices whether the app is there.
         canRestart = client.isInstalled && descriptor?.restartsWithApp == true
         restartCaveat = canRestart ? descriptor?.restartCaveat : nil
@@ -883,6 +888,7 @@ struct SkillInventoryEntryDTO: Encodable {
     let isDuplicate: Bool
     let hasConflict: Bool
     let duplicateGroup: String
+    let warnings: [String]
 
     nonisolated init(_ entry: SkillInventoryEntry) {
         id = entry.id
@@ -896,6 +902,7 @@ struct SkillInventoryEntryDTO: Encodable {
         isDuplicate = entry.isDuplicate
         hasConflict = entry.hasConflict
         duplicateGroup = entry.duplicateGroup
+        warnings = entry.warnings
     }
 }
 

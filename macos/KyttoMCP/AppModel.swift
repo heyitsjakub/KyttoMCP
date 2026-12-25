@@ -525,8 +525,9 @@ final class AppModel {
         // window keeps drawing while a large directory is walked.
         libraryScanGeneration += 1
         let generation = libraryScanGeneration
+        let configured = current().servers
         let result = await Task.detached(priority: .userInitiated) {
-            MCPLibraryScanner(root: url).scan()
+            MCPLibraryScanner(root: url, configuredServers: configured).scan()
         }.value
         // A slower, older scan finishing last must not replace the candidates
         // of the one the window is showing.

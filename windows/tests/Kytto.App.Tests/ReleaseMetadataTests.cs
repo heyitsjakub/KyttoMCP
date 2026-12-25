@@ -6,7 +6,7 @@ namespace Kytto.App.Tests;
 
 public sealed class ReleaseMetadataTests
 {
-    private const string CurrentRelease = "1.0.9.7";
+    private const string CurrentRelease = "1.1";
 
     [Fact]
     public void AppAssemblyAndProjectCarryTheCurrentReleaseVersion()
@@ -18,7 +18,9 @@ public sealed class ReleaseMetadataTests
 
         Assert.NotNull(informational);
         Assert.Equal(CurrentRelease, informational.Split('+', 2)[0]);
-        Assert.Equal(Version.Parse(CurrentRelease), assembly.GetName().Version);
+        // The assembly version always has four parts; the release number need not.
+        var parts = CurrentRelease.Split('.').Concat(["0", "0", "0"]).Take(4);
+        Assert.Equal(Version.Parse(string.Join('.', parts)), assembly.GetName().Version);
 
         var project = XDocument.Load(Path.Combine(
             RepositoryRoot(), "src", "Kytto.App", "Kytto.App.csproj"));

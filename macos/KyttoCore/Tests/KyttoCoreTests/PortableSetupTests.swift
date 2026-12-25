@@ -135,6 +135,26 @@ struct PortableSetupTests {
         #expect(memory.enabledIn[.openCode] == .disabled)
     }
 
+    @Test("a server imported switched off joins an OpenCode v2 file as `disabled`")
+    func openCodeV2Import() throws {
+        let source = try ToggleHarness()
+        let destination = try ToggleHarness()
+        defer { source.cleanUp(); destination.cleanUp() }
+        try source.home.write(#"{"mcpServers":{"memory":{"command":"npx","args":["-y","@modelcontextprotocol/server-memory"],"env":{"KEY":"original-secret"}}}}"#, to: ".cursor/mcp.json")
+        try destination.home.write(#"{"mcp":{"servers":{"kept":{"type":"local","command":["a"]}}}}"#, to: ".config/opencode/opencode.json")
+        _ = destination.discover()
+        let summary = try source.portable.export(to: source.portableFile, servers: source.discover().servers)
+        let service = destination.portable
+        let preview = try service.preview(file: source.portableFile, targetClients: [.openCode], values: inputValues(summary))
+        _ = try service.apply(previewID: preview.id)
+
+        let servers = try #require(JSONDocument.parse(destination.text(".config/opencode/opencode.json")).value(at: ["mcp", "servers"]))
+        #expect(servers.keys == ["kept", "memory"])
+        #expect(servers["memory"]?["disabled"]?.boolValue == true)
+        #expect(servers["memory"]?["enabled"] == nil)
+        #expect(destination.discover().servers.first { $0.name == "memory" }?.enabledIn[.openCode] == .disabled)
+    }
+
     @Test("explicit enabled import preserves JSONC, TOML comments, unknown fields and backups")
     func preservation() throws {
         let source = try ToggleHarness()

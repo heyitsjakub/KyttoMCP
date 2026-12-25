@@ -317,6 +317,7 @@ public static class ToolSwitches
         string text,
         string mapKey,
         string serversKey,
+        ServerSchema schema,
         string oldServer,
         string newServer)
     {
@@ -326,8 +327,8 @@ public static class ToolSwitches
         var document = JsonDocument.Parse(text);
         if (document.Root[mapKey]?.Members is not { } members) return text;
 
-        var otherPrefixes = (document.Root[serversKey]?.Keys ?? [])
-            .Select(key => ToolFilter.Sanitized(key) + "_")
+        var otherPrefixes = document.ServerEntries(serversKey, schema)
+            .Select(entry => ToolFilter.Sanitized(entry.Member.Key) + "_")
             .Where(prefix => prefix != oldPrefix && prefix != newPrefix
                              && prefix.StartsWith(oldPrefix, StringComparison.Ordinal))
             .ToArray();

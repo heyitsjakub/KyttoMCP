@@ -258,3 +258,9 @@ test('writes that must not run twice are gated while they run', async () => {
   assert.match(main, /async function confirmDelete[\s\S]*?if \(getState\(\)\.sheet\?\.busy\) return;/);
   assert.match(main, /async function confirmRemoveFromClient[\s\S]*?if \(getState\(\)\.sheet\?\.busy\) return;/);
 });
+
+test('an icon the shell does not have is asked for once, then drawn as initials at once', async () => {
+  const dom = await readFile(new URL('../dom.js', import.meta.url), 'utf8');
+  assert.match(dom, /missingIcons\.has\(url\)\) return initialsTile/);
+  assert.match(dom, /missingIcons\.add\(url\);\s+image\.replaceWith\(initialsTile/);
+});

@@ -49,6 +49,13 @@ public sealed record ServerSchema
     /// <summary>Whether the client still accepts the legacy HTTP+SSE transport.</summary>
     public required bool AcceptsSse { get; init; }
 
+    /// <summary>
+    /// The key inside the server map that can itself hold servers. OpenCode v2 moved
+    /// them from <c>mcp.&lt;name&gt;</c> to <c>mcp.servers.&lt;name&gt;</c> and still reads
+    /// both, in one file if need be.
+    /// </summary>
+    public string? NestedServersKey { get; init; }
+
     /// <summary>Claude Desktop, Claude Code, Cursor and VS Code.</summary>
     public static ServerSchema Standard { get; } = new()
     {
@@ -93,6 +100,7 @@ public sealed record ServerSchema
         TransportKey = "type",
         StatesDefaultTransport = true,
         AcceptsSse = true,
+        NestedServersKey = "servers",
     };
 
     /// <summary>
@@ -113,6 +121,13 @@ public sealed record ServerSchema
     /// Desktop while the matrix says on.
     /// </summary>
     internal static readonly string[] ClientStateKeys = ["disabled", "enabled", "disabledTools", "enabledTools"];
+
+    /// <summary>
+    /// The on/off flag for the entry at <paramref name="path"/>. OpenCode's v2 entries,
+    /// one level deeper, state <c>disabled</c> where its v1 entries state <c>enabled</c>.
+    /// </summary>
+    internal (string Key, bool OnValue) FlagAt(IReadOnlyList<string> path, (string Key, bool OnValue) flag) =>
+        NestedServersKey is not null && path.Count > 2 ? ("disabled", false) : flag;
 
     // MARK: - Reading
 

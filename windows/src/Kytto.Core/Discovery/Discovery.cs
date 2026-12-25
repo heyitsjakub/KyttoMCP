@@ -712,17 +712,74 @@ public sealed class Discovery
         {
             ReadClaudeCodeProjects(document, map, descriptor, outcome);
         }
-        if (serverMaps.FirstOrDefault()?.Value.Members is not { } members) return outcome;
+        if (serverMaps.FirstOrDefault()?.Value.Members is null) return outcome;
+        var schema = descriptor.ServerSchema;
+        JsonNode? nested;
+        try
+        {
+            nested = document.NestedServerMap(map.ServersKey, schema);
+        }
+        catch (JsonEditException error)
+        {
+            outcome.Diagnostics.Add(new Diagnostic(
+                DiagnosticSeverity.Error,
+                descriptor.Id,
+                _resolver.DisplayServerMap(map.File, descriptor.Id),
+                $"Skipped servers: {error.Message}"));
+            return outcome;
+        }
+        if (nested is { Members: null })
+        {
+            outcome.Diagnostics.Add(new Diagnostic(
+                DiagnosticSeverity.Warning,
+                descriptor.Id,
+                _resolver.DisplayServerMap(map.File, descriptor.Id),
+                $"Skipped \"{map.ServersKey}.{schema.NestedServersKey}\": expected an object."));
+        }
+        if (nested is not null && nested["type"] is null && nested["enabled"]?.BoolValue is not null)
+        {
+            // Written by Kytto 1.0.9.7 and earlier, which took the map for a server.
+            outcome.Diagnostics.Add(new Diagnostic(
+                DiagnosticSeverity.Warning,
+                descriptor.Id,
+                _resolver.DisplayServerMap(map.File, descriptor.Id),
+                $"{descriptor.DisplayName} ignores every server in {map.ServersKey}.{schema.NestedServersKey} " +
+                "because the map itself contains \"enabled\". Remove that line to load them again."));
+        }
         var permissionDeny = PermissionDenyRules(descriptor.ToolSwitch);
 
-        var ambiguousNames = members
+        var nestedNames = (nested?.Keys ?? []).ToHashSet(StringComparer.Ordinal);
+        var entries = new List<(string[] Path, JsonMember Member)>();
+        foreach (var entry in document.ServerEntries(map.ServersKey, schema))
+        {
+            if (entry.Path.Length > 2)
+            {
+                // Already explained above, and not an entry.
+                if (entry.Member.Key == "enabled" && entry.Member.Value.BoolValue is not null) continue;
+            }
+            else if (nestedNames.Contains(entry.Member.Key))
+            {
+                outcome.Diagnostics.Add(new Diagnostic(
+                    DiagnosticSeverity.Warning,
+                    descriptor.Id,
+                    _resolver.DisplayServerMap(map.File, descriptor.Id),
+                    $"\"{entry.Member.Key}\" is defined twice. {descriptor.DisplayName} uses the one in " +
+                    $"{map.ServersKey}.{schema.NestedServersKey}; Kytto will not edit either until one is removed."));
+                continue;
+            }
+            entries.Add(entry);
+        }
+
+        var ambiguousNames = entries
+            .Select(entry => entry.Member)
             .GroupBy(member => Server.Identity(member.Key), StringComparer.Ordinal)
             .Where(group => group.Count() > 1)
             .Select(group => group.Key)
             .ToHashSet(StringComparer.Ordinal);
         foreach (var identity in ambiguousNames)
         {
-            var spellings = members
+            var spellings = entries
+                .Select(entry => entry.Member)
                 .Where(member => Server.Identity(member.Key) == identity)
                 .Select(member => $"\"{member.Key}\"");
             outcome.Diagnostics.Add(new Diagnostic(
@@ -732,7 +789,7 @@ public sealed class Discovery
                 $"Skipped ambiguous duplicate server names: {string.Join(", ", spellings)}."));
         }
 
-        foreach (var member in members)
+        foreach (var (entryPath, member) in entries)
         {
             if (ambiguousNames.Contains(Server.Identity(member.Key))) continue;
             if (member.Value.Members is null)
@@ -762,7 +819,8 @@ public sealed class Discovery
 
             // A flag on the entry itself (Antigravity's `disabled`, OpenCode's
             // `enabled`); absent means on, as it does for Codex.
-            var flagSaysOff = map.Enablement.Flag is { } flag
+            var flagSaysOff = map.Enablement.Flag is { } own
+                && schema.FlagAt(entryPath, own) is var flag
                 && member.Value[flag.Key]?.BoolValue is { } flagValue
                 && flagValue != flag.OnValue;
 

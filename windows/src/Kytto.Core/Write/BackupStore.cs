@@ -207,9 +207,9 @@ public sealed class BackupStore(KyttoPaths paths, int retentionPerClient = Backu
         IReadOnlyList<ClientDescriptor>? descriptors = null)
     {
         var target = RestoreTarget(backup, resolver);
-        var source = (descriptors ?? ClientRegistry.All)
-            .FirstOrDefault(descriptor => descriptor.Id == backup.ClientID)?.EditableServerMap;
-        if (source is null) return null;
+        var descriptor = (descriptors ?? ClientRegistry.All)
+            .FirstOrDefault(candidate => candidate.Id == backup.ClientID);
+        if (descriptor?.EditableServerMap is not { } source) return null;
         var serverMap = resolver.ResolveServerMap(source.File, backup.ClientID);
         if (!string.Equals(Path.GetFullPath(target), Path.GetFullPath(serverMap), StringComparison.OrdinalIgnoreCase))
         {
@@ -220,11 +220,12 @@ public sealed class BackupStore(KyttoPaths paths, int retentionPerClient = Backu
         {
             var text = Contents(backup);
             return source.Format == ConfigFormat.Json
-                ? Json.JsonDocument.Parse(text).ValueAt(source.ServersKey)?.Keys ?? []
+                ? Json.JsonEditor.ServerEntries(Json.JsonDocument.Parse(text), source.ServersKey, descriptor.ServerSchema)
+                    .Select(entry => entry.Member.Key).ToArray()
                 : Toml.TomlServerReading.ServerNames(Toml.TomlDocument.Parse(text), source.ServersKey);
         }
         catch (Exception error) when (
-            error is Json.JsonParseException or Toml.TomlParseException or
+            error is Json.JsonParseException or Json.JsonEditException or Toml.TomlParseException or
                      IOException or UnauthorizedAccessException or DecoderFallbackException)
         {
             return [];

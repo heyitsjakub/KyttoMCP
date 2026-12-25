@@ -130,9 +130,8 @@ public sealed class ToolSwitchService(
                         path, clientId, configDisplay, ledger.DigestFor(path),
                         document =>
                         {
-                            var name = document.ServerKey(server.Id, source.ServersKey)
+                            var entryPath = document.ServerPath(server.Id, source.ServersKey, descriptor.ServerSchema)
                                 ?? throw ToolSwitchException.NotInClient(server.Name, descriptor.DisplayName);
-                            string[] entryPath = [source.ServersKey, name];
                             var entry = document.ValueAt(entryPath);
                             if (entry?.Members is not { } members)
                             {
@@ -159,7 +158,7 @@ public sealed class ToolSwitchService(
                     path, clientId, configDisplay, ledger.DigestFor(path),
                     document =>
                     {
-                        var name = document.ServerKey(server.Id, source.ServersKey)
+                        var name = document.ServerPath(server.Id, source.ServersKey, descriptor.ServerSchema)?[^1]
                             ?? throw ToolSwitchException.NotInClient(server.Name, descriptor.DisplayName);
                         if (document.Root[mapKey]?.Members is { } members)
                         {
@@ -200,7 +199,8 @@ public sealed class ToolSwitchService(
                 string? ruleServer = null;
                 try
                 {
-                    ruleServer = JsonDocument.ParseFile(configPath).ServerKey(server.Id, source.ServersKey);
+                    ruleServer = JsonDocument.ParseFile(configPath)
+                        .ServerPath(server.Id, source.ServersKey, descriptor.ServerSchema)?[^1];
                 }
                 catch (Exception error) when (error is JsonParseException or IOException or
                                                   UnauthorizedAccessException or JsonEditException)

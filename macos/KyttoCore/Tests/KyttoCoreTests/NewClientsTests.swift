@@ -429,6 +429,203 @@ struct OpenCodeTests {
     }
 }
 
+private let openCodeV2Config = """
+{
+  // v2 keeps servers one level down.
+  "mcp": {
+    "timeout": { "startup": 45000 },
+    "servers": {
+      "github": {
+        "type": "local",
+        "command": ["npx", "-y", "@modelcontextprotocol/server-github"],
+        "environment": { "GITHUB_PERSONAL_ACCESS_TOKEN": "ghp_examplevalue1234567890" },
+        "codemode": false,
+      },
+      "paused": {
+        "type": "remote",
+        "url": "https://mcp.example.com/mcp",
+        "disabled": true,
+      },
+    },
+    "old": {
+      "type": "local",
+      "command": ["uvx", "old-mcp"],
+    },
+  },
+  "tools": { "github_delete_*": false },
+}
+"""
+
+@Suite("New clients — OpenCode v2")
+struct OpenCodeV2Tests {
+
+    private func makeHarness(_ config: String = openCodeV2Config) throws -> ToggleHarness {
+        let harness = try ToggleHarness()
+        try harness.home.write(config, to: openCodePath)
+        try harness.home.write(cursorConfig, to: cursorPath)
+        return harness
+    }
+
+    private func value(_ harness: ToggleHarness, _ path: String...) throws -> JSONNode? {
+        try JSONDocument.parse(harness.text(openCodePath)).value(at: path)
+    }
+
+    @Test("servers under `mcp.servers` are found beside v1 entries, and settings are not servers")
+    func discovery() throws {
+        let harness = try makeHarness()
+        defer { harness.cleanUp() }
+
+        let result = harness.discover()
+        let inOpenCode = result.servers.filter { $0.enabledIn[.openCode] ?? .absent != .absent }
+        #expect(Set(inOpenCode.map(\.name)) == ["github", "paused", "old"])
+        #expect(try harness.server("github").enabledIn[.openCode] == .enabled)
+        #expect(try harness.server("github").command == "npx")
+        #expect(try harness.server("paused").enabledIn[.openCode] == .disabled)
+        #expect(try harness.server("old").enabledIn[.openCode] == .enabled)
+    }
+
+    @Test("each entry is switched with the flag its own format reads")
+    func toggle() throws {
+        let harness = try makeHarness()
+        defer { harness.cleanUp() }
+
+        _ = try harness.toggles.setEnabled(false, server: try harness.server("github"), in: .openCode)
+        #expect(try value(harness, "mcp", "servers", "github", "disabled")?.boolValue == true)
+        #expect(try value(harness, "mcp", "servers", "github", "enabled") == nil)
+        #expect(try harness.server("github").enabledIn[.openCode] == .disabled)
+
+        // Off and on again leaves the file as it was.
+        _ = try harness.toggles.setEnabled(true, server: try harness.server("github"), in: .openCode)
+        #expect(try harness.text(openCodePath) == openCodeV2Config)
+
+        _ = try harness.toggles.setEnabled(false, server: try harness.server("old"), in: .openCode)
+        #expect(try value(harness, "mcp", "old", "enabled")?.boolValue == false)
+        #expect(try value(harness, "mcp", "servers", "enabled") == nil)
+
+        _ = try harness.toggles.setEnabled(true, server: try harness.server("paused"), in: .openCode)
+        #expect(try harness.server("paused").enabledIn[.openCode] == .enabled)
+    }
+
+    @Test("a server copied or added joins `mcp.servers`, and v1 files stay v1")
+    func arrivals() throws {
+        let harness = try makeHarness()
+        defer { harness.cleanUp() }
+        _ = try harness.toggles.setEnabled(true, server: try harness.server("fetch"), in: .openCode)
+        _ = try harness.authoring.create(ServerDraft(name: "time", command: "uvx"), in: [.openCode], existing: harness.discover().servers)
+        #expect(try value(harness, "mcp", "servers", "fetch", "type")?.stringValue == "local")
+        #expect(try value(harness, "mcp", "servers", "time", "type")?.stringValue == "local")
+        #expect(try value(harness, "mcp")?.keys == ["timeout", "servers", "old"])
+
+        for (config, path) in [
+            (openCodeConfig, ["mcp", "time"]),
+            ("{}", ["mcp", "time"]),
+            (#"{"mcp":{"timeout":{"startup":1}}}"#, ["mcp", "servers", "time"]),
+            (#"{"mcp":{"servers":{}}}"#, ["mcp", "servers", "time"]),
+        ] {
+            let other = try makeHarness(config)
+            defer { other.cleanUp() }
+            _ = try other.authoring.create(ServerDraft(name: "time", command: "uvx"), in: [.openCode], existing: other.discover().servers)
+            #expect(try JSONDocument.parse(other.text(openCodePath)).value(at: path) != nil, "\(config)")
+        }
+    }
+
+    @Test("editing, renaming, repairing, tool switches, rotation and removal reach the nested entry")
+    func edits() throws {
+        let harness = try makeHarness()
+        defer { harness.cleanUp() }
+
+        var github = try harness.server("github")
+        var draft = ServerDraft(editing: github)
+        draft.name = "gh"
+        _ = try harness.authoring.update(draft, originalName: "github", server: github, existing: harness.discover().servers)
+        #expect(try value(harness, "mcp", "servers", "github") == nil)
+        #expect(try value(harness, "mcp", "servers", "gh", "codemode")?.boolValue == false)
+        #expect(try value(harness, "tools", "gh_delete_*")?.boolValue == false)
+
+        github = try harness.server("gh")
+        _ = try harness.authoring.replaceArgument(of: github, edits: [
+            .openCode: .init(index: 1, expected: "@modelcontextprotocol/server-github", replacement: "@modelcontextprotocol/server-github@1.2.3"),
+        ])
+        #expect(try harness.server("gh").args == ["-y", "@modelcontextprotocol/server-github@1.2.3"])
+
+        _ = try harness.toolSwitches.setDisabledTools(["get_issue"], among: ["get_issue", "list_repos"], server: try harness.server("gh"), in: .openCode)
+        #expect(try value(harness, "tools", "gh_get_issue")?.boolValue == false)
+
+        let servers = harness.discover().servers
+        let secrets = harness.secrets()
+        let record = try #require(secrets.scan(servers: servers).first { $0.key == "GITHUB_PERSONAL_ACCESS_TOKEN" })
+        _ = try secrets.rotate(secretID: record.id, to: "ghp_rotatedvalue0987654321", servers: servers, alsoStoreInSecretStore: false)
+        #expect(try harness.server("gh").env.first?.value == "ghp_rotatedvalue0987654321")
+
+        _ = try harness.authoring.remove(try harness.server("gh"), from: .openCode)
+        #expect(try value(harness, "mcp", "servers")?.keys == ["paused"])
+        #expect(try value(harness, "mcp", "old") != nil)
+        #expect(try harness.text(openCodePath).contains("// v2 keeps servers one level down."))
+    }
+
+    @Test("a v1 server named `servers` or `timeout` is still a server")
+    func reservedNames() throws {
+        let harness = try makeHarness(#"{"mcp":{"servers":{"type":"local","command":["a"]},"timeout":{"type":"remote","url":"https://t.example.com/mcp"}}}"#)
+        defer { harness.cleanUp() }
+        #expect(try harness.server("servers").command == "a")
+        _ = try harness.toggles.setEnabled(false, server: try harness.server("timeout"), in: .openCode)
+        #expect(try value(harness, "mcp", "timeout", "enabled")?.boolValue == false)
+    }
+
+    @Test("a name in both formats shows the one OpenCode uses and is not edited")
+    func definedTwice() throws {
+        let config = #"{"mcp":{"x":{"type":"local","command":["v1"]},"servers":{"x":{"type":"local","command":["v2"]}}}}"#
+        let harness = try makeHarness(config)
+        defer { harness.cleanUp() }
+        let result = harness.discover()
+        #expect(result.servers.first { $0.name == "x" }?.command == "v2")
+        #expect(result.diagnostics.contains { $0.message.contains("defined twice") })
+        #expect(throws: (any Error).self) {
+            try harness.toggles.setEnabled(false, server: try harness.server("x"), in: .openCode)
+        }
+        #expect(try harness.text(openCodePath) == config)
+    }
+
+    @Test("the flag older Kytto versions wrote into the map is explained, not listed")
+    func leftoverFlag() throws {
+        let harness = try makeHarness(#"{"mcp":{"servers":{"a":{"type":"local","command":["a"]}, "enabled": false}}}"#)
+        defer { harness.cleanUp() }
+        let result = harness.discover()
+        #expect(result.servers.filter { $0.enabledIn[.openCode] ?? .absent != .absent }.map(\.name) == ["a"])
+        #expect(result.diagnostics.filter { $0.clientID == .openCode }.count == 1)
+        #expect(result.diagnostics.contains { $0.message.contains("ignores every server") })
+    }
+
+    @Test("a repeated server map is refused rather than guessed between", arguments: [
+        #"{"mcp":{"servers":{"a":{"type":"local","command":["a"]}},"servers":{"b":{"type":"local","command":["b"]}}}}"#,
+        #"{"mcp":{"a":{"type":"local","command":["a"]}},"mcp":{"b":{"type":"local","command":["b"]}}}"#,
+    ])
+    func repeatedMap(config: String) throws {
+        let harness = try makeHarness(config)
+        defer { harness.cleanUp() }
+        let result = harness.discover()
+        #expect(result.servers.allSatisfy { $0.enabledIn[.openCode] ?? .absent == .absent })
+        #expect(result.diagnostics.contains { $0.clientID == .openCode && $0.message.contains("more than once") })
+        #expect(throws: (any Error).self) {
+            try harness.toggles.setEnabled(true, server: try harness.server("fetch"), in: .openCode)
+        }
+        #expect(try harness.text(openCodePath) == config)
+    }
+
+    @Test("a client with one map format refuses a repeated map too")
+    func repeatedMapInCursor() throws {
+        let harness = try ToggleHarness()
+        defer { harness.cleanUp() }
+        let config = #"{"mcpServers":{"a":{"command":"a"}},"mcpServers":{"b":{"command":"b"}}}"#
+        try harness.home.write(config, to: cursorPath)
+        #expect(harness.discover().diagnostics.contains { $0.clientID == .cursor && $0.message.contains("more than once") })
+        #expect(throws: (any Error).self) {
+            try harness.authoring.create(ServerDraft(name: "time", command: "uvx"), in: [.cursor], existing: harness.discover().servers)
+        }
+        #expect(try harness.text(cursorPath) == config)
+    }
+}
+
 @Suite("New clients — remote checks")
 struct NewClientRemoteCheckTests {
 

@@ -146,16 +146,17 @@ final class KyttoSchemeHandler: NSObject, WKURLSchemeHandler {
             .compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
             .first
 
-        // Three cases, and they are genuinely different things rather than one
-        // thing with a fallback: an installed app has an icon; a client that is a
-        // command line tool never had one; a client that is neither is one whose
-        // config outlived it, and saying so is more use than a blank square.
-        let image: NSImage = if let installed {
-            NSWorkspace.shared.icon(forFile: installed.path)
+        // An installed app has an icon and a command line tool never had one. For
+        // an app that is not installed there is nothing to draw, so the page falls
+        // back to initials: several such clients sit side by side in the matrix
+        // under icons alone, and one shared placeholder made them the same column.
+        let image: NSImage
+        if let installed {
+            image = NSWorkspace.shared.icon(forFile: installed.path)
         } else if descriptor.bundleIdentifiers.isEmpty {
-            Self.tile(symbolName: "apple.terminal.fill", background: .black)
+            image = Self.tile(symbolName: "apple.terminal.fill", background: .black)
         } else {
-            Self.tile(symbolName: "questionmark.app.dashed", background: .quaternaryLabelColor)
+            return nil
         }
 
         guard let data = Self.png(image, side: Self.iconSide) else { return nil }

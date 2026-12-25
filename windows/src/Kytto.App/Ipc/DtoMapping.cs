@@ -51,7 +51,14 @@ internal static class DtoMapping
             ? ClientRegistry.Descriptor(caveated).RestartCaveat
             : null,
         IsRepositoryFile: client.IsRepositoryFile,
-        ToolLoading: ToolLoadingOf(client));
+        ToolLoading: ToolLoadingOf(client),
+        SupportsGateway: SupportsGateway(client));
+
+    /// <summary>The same condition the Gateway migration refuses on (§3.3).</summary>
+    internal static bool SupportsGateway(DiscoveredClient client) =>
+        !client.IsReadOnly && client.Id.BuiltIn is { } builtIn
+        && ClientRegistry.Descriptor(builtIn) is { EditableServerMap: not null } descriptor
+        && descriptor.ServerSchema.Shape == ServerSchema.EntryShape.McpServers;
 
     /// <summary>Whether a client sends every tool definition up front (roadmap §16).</summary>
     /// <remarks>
